@@ -1,0 +1,7 @@
+# Orca IDE（Stably AI Orca）用ワークツリー初期化設定
+# 新規 Worktree 作成時にエージェント起動より先に sfk ハーネスを展開します。
+scripts:
+  setup: |
+    bash .sfk/sync.sh
+
+setupAgentStartupPolicy: wait-for-setup

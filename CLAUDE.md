@@ -1,0 +1,65 @@
+# CLAUDE.md — software-factory-kit（sfk）開発規約
+
+このファイルは **`software-factory-kit`（`sfk`）本体を開発・保守するためのプロジェクト固有規約** です。
+共通の開発プロセス（IDD・5 担当オーケストレーション・手順 1〜7）は `.claude/CLAUDE.md`（自動同期）を参照してください。
+
+---
+
+## 1. プロジェクト概要と設計原則
+
+`sfk` は、Claude Code・Antigravity（AGY）・VSCode・Orca を横断して使う汎用 AI エージェント開発ハーネスおよび自動配布キットです。
+
+### 絶対に守る原則
+1. **外部 npm 依存ゼロ**: `scripts/`・`bin/`・`tests/` は Node.js（v20+）標準モジュールと POSIX / bash シェルのみで動作させる。`package.json` に `dependencies` / `devDependencies` を追加しない。
+2. **特定プロジェクト非依存**: `harness/`・`scripts/`・`sync/`・`bin/`・`templates/`・`install.sh` に特定の導入先プロジェクト固有の名称・ドメイン・ビジネスロジックを持ち込まない。
+3. **非破壊アップグレード**: 導入先 PJ の `.sfk/config.json`・ルート `CLAUDE.md`・PJ 固有スキル・独自設定を壊さない（JSON テンプレートは `scripts/upgrade-templates.mjs` で非破壊ディープマージする）。
+4. **フェイルオープンと安全契約**:
+   - 同期（`sync.sh`）はオフライン・タイムアウト時に既存キャッシュで継続し、開発を止めない。
+   - AGY フック（`harness/hooks/agy/*.sh`）は必ず厳密な protojson（`{"decision":"allow"}` / `{"decision":"deny","reason":"..."}` / `{"injectSteps":[...]}` / `{}`）のみを stdout に出力し、ログを混ぜない。
+5. **公開リポジトリ前提の機密管理**: 本リポジトリは Public のため、Issue・PR・テスト・コメントに導入先プロジェクトの機密情報・顧客名・認証情報を含めない。
+
+---
+
+## 2. ディレクトリ構成
+
+- `bin/sfk`: ローカル補助 CLI 本体
+- `harness/rules/`: 共通プロセス正本（`process.md`）および AGY 読み替え（`agy-adapter.md`）
+- `harness/agents/`: 5 担当サブエージェント定義（`spec-writer`, `implementer`, `unit-tester`, `code-reviewer`, `review-requester`）
+- `harness/skills/`: 共通スキル（`harness-issues`）
+- `harness/hooks/`: 統一ディスパッチャ（`dispatch.sh`）・共通ロジック（`lib/`）・アダプタ（`claude/`, `agy/`, `git/`）
+- `scripts/`: ポリシー判定（`policy/`）・設定読込（`config.mjs`）・テンプレート自動マージ（`upgrade-templates.mjs`）・PR ベース判定（`pr-base.mjs`）・Wiki 同期（`review-knowledge.mjs`）
+- `sync/`: 2 段階同期（`sync.sh`）・配置（`deploy.sh`）・初期化（`init.sh`）・フックランナー本体（`run-hook.sh`）
+- `templates/`: 導入先 PJ 向けテンプレートとプリセット（`nuxt` / `python` / `monorepo`）
+- `tools/`: 将来のソフトウェアファクトリー用ツール拡張領域
+- `tests/`: `node --test` による単体・フック契約・E2E テスト
+
+---
+
+## 3. 開発・検証コマンド
+
+```bash
+# 全テスト実行（外部依存ゼロ・約 10 秒）
+npm test
+
+# 個別テスト実行
+node --test tests/hooks.test.mjs
+
+# シェルスクリプト構文チェック
+find . -not -path './.git/*' -not -path './.sfk/*' \( -name '*.sh' -o -path './bin/sfk' -o -path './templates/sfk/sfk' -o -path './templates/githooks/*' \) -exec bash -n {} +
+
+# JSON 構文チェック
+find . -name '*.json' -not -path './.git/*' -not -path './.sfk/*' -exec sh -c 'jq empty "$1" || exit 1' _ {} \;
+```
+
+---
+
+## 4. 変更時の整合チェック
+
+- **保護パスを追加・変更したとき**: 以下の 4 箇所をすべて一致させること
+  1. `harness/hooks/lib/common.sh`（`sfk_default_protected_paths`）
+  2. `harness/hooks/lib/guard-sfk-command.sh`（`PROTECTED_RE`）
+  3. `templates/claude/settings.json`（`sandbox.filesystem.denyWrite` と `permissions.deny`）
+  4. `templates/agents/permissions-snippet.json`（`permissions.deny`）
+- **実行権限**: 新規追加した `.sh`・`bin/sfk`・`templates/sfk/{sfk,run-hook.sh}`・`templates/githooks/*`・`scripts/**/*.mjs` には `chmod +x` を付与する。
+- **テストの隔離**: テストでは一時ディレクトリと `SFK_LOCAL_SOURCE` / `SFK_CACHE_DIR` / `SFK_OFFLINE` を使い、開発者の `$HOME/.cache` や実 GitHub ネットワークに依存させない。親プロセスの `GIT_*` 環境変数も除去する。
+- **SHA-256 リポジトリ**: 本リポジトリは Git SHA-256 オブジェクト形式のため、GitHub Actions では `actions/checkout@v4` を直接本リポジトリへ使わず、`git init --object-format=sha256` または `archive/<ref>.tar.gz` 取得を使う。

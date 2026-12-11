@@ -13,6 +13,11 @@ on:
         required: false
         type: string
         default: "22"
+      checkout-sha256:
+        description: "対象リポジトリが SHA-256 オブジェクト形式の場合に true を指定"
+        required: false
+        type: boolean
+        default: false
 
 jobs:
   policy:
@@ -23,11 +28,26 @@ jobs:
       issues: read
       pull-requests: read
     steps:
-      - name: Checkout target repository
+      - name: Checkout target repository (SHA-1)
+        if: ${{ !inputs.checkout-sha256 }}
         uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
+
+      - name: Checkout target repository (SHA-256)
+        if: ${{ inputs.checkout-sha256 }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: |
+          set -euo pipefail
+          git init --object-format=sha256 .
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git fetch origin "${HEAD_SHA}" "${BASE_REF}"
+          git checkout --detach "${HEAD_SHA}"
 
       # software-factory-kit は SHA-256 リポジトリのため actions/checkout@v4 に依存せず tarball で取得する（#6）
       - name: Fetch software-factory-kit

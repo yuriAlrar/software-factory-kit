@@ -1,0 +1,39 @@
+{
+  "sfk-session-start": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "../.sfk/run-hook.sh agy session-start",
+        "timeout": 30
+      }
+    ]
+  },
+  "sfk-pre-command": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "../.sfk/run-hook.sh agy pre-command",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  },
+  "sfk-pre-write": {
+    "PreToolUse": [
+      {
+        "matcher": "write_file|edit_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "../.sfk/run-hook.sh agy pre-write",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}
