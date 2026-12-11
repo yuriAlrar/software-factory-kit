@@ -13,15 +13,10 @@ file="${1:-}"
 
 cd "${SFK_PROJECT_ROOT:-.}" || exit 0
 
-# リポジトリ直下からの相対パスにする（symlink 下でも一致するよう物理・論理パスの両方で照らす）
+# リポジトリ直下からの相対パスにする（リポジトリ外の絶対パスは対象外）
 root_p=$(pwd -P)
-root_l=$(pwd -L)
-case "$file" in
-  "$root_p"/*) relative="${file#"$root_p"/}" ;;
-  "$root_l"/*) relative="${file#"$root_l"/}" ;;
-  /*) exit 0 ;;
-  *) relative="$file" ;;
-esac
+relative=$(sfk_relative_path "$file") || exit 0
+[ -z "$relative" ] && exit 0
 
 specs_dir=$(sfk_config_get '.project.specsDir' 'docs/specs')
 specs_dir="${specs_dir%/}"

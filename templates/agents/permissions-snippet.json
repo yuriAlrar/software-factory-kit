@@ -1,0 +1,26 @@
+{
+  "$comment": "Antigravity (AGY) グローバル設定（~/.gemini/antigravity-cli/settings.json 等）に任意で上乗せできる sfk 管理ファイル保護スニペット。プロジェクト側では .agents/hooks.json の PreToolUse フック（guard-sfk-write.sh / guard-sfk-command.sh）でも同じ保護が自動適用されます（.sfk/config.json の編集および全ファイルの Read は許可）。",
+  "enableTerminalSandbox": true,
+  "permissions": {
+    "deny": [
+      "write_file(**/.sfk/kit/**)",
+      "write_file(**/.sfk/.cache/**)",
+      "write_file(**/.sfk/sync.sh)",
+      "write_file(**/.sfk/run-hook.sh)",
+      "write_file(**/.sfk/sfk)",
+      "write_file(**/.sfk/.manifest)",
+      "write_file(**/.sfk/.last-deploy)",
+      "write_file(**/.githooks/**)",
+      "write_file(**/.agents/**)",
+      "write_file(**/.worktreeinclude)",
+      "write_file(**/orca.yaml)",
+      "write_file(**/.vscode/tasks.json)",
+      "write_file(**/.claude/settings.json)",
+      "write_file(**/.claude/settings.local.json)",
+      "write_file(**/.claude/CLAUDE.md)",
+      "write_file(**/.claude/agents/**)",
+      "write_file(**/.claude/skills/harness-issues/**)",
+      "write_file(**/.github/workflows/sfk-policy.yml)"
+    ]
+  }
+}

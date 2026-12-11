@@ -29,6 +29,10 @@ deny() {
 command=$(printf '%s' "$input" | jq -r '.toolCall.args.CommandLine // ""' 2>/dev/null || true)
 [ -z "$command" ] && pass
 
+if ! reason=$(bash "$LIB_DIR/guard-sfk-command.sh" "$command"); then
+  [ -n "$reason" ] && deny "$reason"
+fi
+
 if ! reason=$(bash "$LIB_DIR/guard-git-commit.sh" "$command"); then
   [ -n "$reason" ] && deny "$reason"
 fi

@@ -24,11 +24,13 @@ pass() {
 file=$(printf '%s' "$input" | jq -r '.toolCall.args.Path // ""' 2>/dev/null || true)
 [ -z "$file" ] && pass
 
-if ! reason=$(bash "$LIB_DIR/guard-spec-write.sh" "$file"); then
-  if [ -n "$reason" ]; then
-    jq -n --arg reason "$reason" '{decision: "deny", reason: $reason}'
-    exit 0
+for guard in guard-sfk-write.sh guard-spec-write.sh; do
+  if ! reason=$(bash "$LIB_DIR/$guard" "$file"); then
+    if [ -n "$reason" ]; then
+      jq -n --arg reason "$reason" '{decision: "deny", reason: $reason}'
+      exit 0
+    fi
   fi
-fi
+done
 
 pass

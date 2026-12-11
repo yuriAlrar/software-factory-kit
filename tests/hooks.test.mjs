@@ -111,6 +111,85 @@ describe('Claude Code フック契約', () => {
     }, { cwd: repo })
     assert.equal(allowOut.trim(), '')
   })
+
+  it('pre-write が sfk 管理ファイルへの書き込みを deny し、.sfk/config.json と通常ファイルを allow する', () => {
+    const repo = makeTempRepo('feature/issue10')
+    for (const target of [
+      '.sfk/kit/harness/hooks/lib/guard-sfk-write.sh',
+      '.sfk/sync.sh',
+      '.sfk/run-hook.sh',
+      '.sfk/sfk',
+      '.githooks/pre-commit',
+      '.agents/hooks.json',
+      '.claude/settings.json',
+      '.claude/settings.local.json',
+      '.claude/CLAUDE.md',
+      '.claude/agents/implementer.md',
+      '.claude/skills/harness-issues/SKILL.md',
+      '.worktreeinclude',
+      'orca.yaml',
+      '.vscode/tasks.json',
+      '.github/workflows/sfk-policy.yml',
+    ]) {
+      const out = runDispatch('claude', 'pre-write', {
+        tool_input: { file_path: path.join(repo, target) },
+      }, { cwd: repo })
+      const json = JSON.parse(out)
+      assert.equal(json.hookSpecificOutput.permissionDecision, 'deny', target)
+      assert.match(json.hookSpecificOutput.permissionDecisionReason, /sfk が管理するファイル/)
+    }
+
+    for (const target of ['.sfk/config.json', 'CLAUDE.md', 'src/app.ts', 'docs/agents/domain.md', '.github/ISSUE_TEMPLATE/feature.yml', '.claude/skills/my-custom/SKILL.md']) {
+      const out = runDispatch('claude', 'pre-write', {
+        tool_input: { file_path: path.join(repo, target) },
+      }, { cwd: repo })
+      assert.equal(out.trim(), '', target)
+    }
+  })
+
+  it('pre-write が protectedPathsAllow の例外を allow し、protectedPaths: [] でガードを止める', () => {
+    const allowRepo = makeTempRepo('feature/issue10', {
+      config: { policy: { protectedPathsAllow: ['orca.yaml'] } },
+    })
+    const allowOut = runDispatch('claude', 'pre-write', {
+      tool_input: { file_path: path.join(allowRepo, 'orca.yaml') },
+    }, { cwd: allowRepo })
+    assert.equal(allowOut.trim(), '')
+
+    const stillDenied = runDispatch('claude', 'pre-write', {
+      tool_input: { file_path: path.join(allowRepo, '.githooks/pre-commit') },
+    }, { cwd: allowRepo })
+    assert.equal(JSON.parse(stillDenied).hookSpecificOutput.permissionDecision, 'deny')
+
+    const offRepo = makeTempRepo('feature/issue10', { config: { policy: { protectedPaths: [] } } })
+    const offOut = runDispatch('claude', 'pre-write', {
+      tool_input: { file_path: path.join(offRepo, '.githooks/pre-commit') },
+    }, { cwd: offRepo })
+    assert.equal(offOut.trim(), '')
+  })
+
+  it('pre-bash がシェル経由の sfk 管理ファイル改ざんを deny し、読み取りや .sfk/config.json 編集を allow する', () => {
+    const repo = makeTempRepo('feature/issue10', { hooksPath: '.githooks' })
+    for (const cmd of [
+      'echo "hack" > .claude/CLAUDE.md',
+      'sed -i "" "s/a/b/" .githooks/commit-msg',
+      'rm orca.yaml',
+      'node -e "fs.writeFileSync(\'.agents/hooks.json\', \'{}\')"',
+    ]) {
+      const out = runDispatch('claude', 'pre-bash', { tool_input: { command: cmd } }, { cwd: repo })
+      assert.equal(JSON.parse(out).hookSpecificOutput.permissionDecision, 'deny', cmd)
+    }
+
+    for (const cmd of [
+      'cat .claude/CLAUDE.md',
+      'grep -n "IDD" .claude/agents/implementer.md',
+      'echo "{}" > .sfk/config.json',
+      './.sfk/sfk status',
+    ]) {
+      const out = runDispatch('claude', 'pre-bash', { tool_input: { command: cmd } }, { cwd: repo })
+      assert.equal(out.trim(), '', cmd)
+    }
+  })
 })
 
 describe('Antigravity (AGY) フック契約', () => {
@@ -162,5 +241,66 @@ describe('Antigravity (AGY) フック契約', () => {
       toolCall: { name: 'write_file', args: { Path: path.join(repo, 'src/app.ts') } },
     }, { cwd: repo }))
     assert.deepEqual(allowNormal, { decision: 'allow' })
+  })
+
+  it('pre-write が sfk 管理ファイルへの書き込みを deny し、.sfk/config.json を allow する', () => {
+    const repo = makeTempRepo('feature/issue55')
+    for (const target of ['orca.yaml', '.agents/hooks.json', '.sfk/run-hook.sh', '.claude/CLAUDE.md']) {
+      const denied = JSON.parse(runDispatch('agy', 'pre-write', {
+        cwd: repo,
+        toolCall: { name: 'write_file', args: { Path: path.join(repo, target) } },
+      }, { cwd: repo }))
+      assert.equal(denied.decision, 'deny', target)
+      assert.match(denied.reason, /sfk が管理するファイル/)
+    }
+
+    const allowedCfg = JSON.parse(runDispatch('agy', 'pre-write', {
+      cwd: repo,
+      toolCall: { name: 'edit_file', args: { Path: path.join(repo, '.sfk/config.json') } },
+    }, { cwd: repo }))
+    assert.deepEqual(allowedCfg, { decision: 'allow' })
+  })
+
+  it('pre-command がシェル経由の sfk 管理ファイル改ざんを deny し、読み取りや .sfk/config.json 編集を allow する', () => {
+    const repo = makeTempRepo('feature/issue55', { hooksPath: '.githooks' })
+    for (const cmd of [
+      'echo "x" >> .agents/hooks.json',
+      'rm -f .claude/CLAUDE.md',
+      'tee .githooks/pre-commit <<< "exit 0"',
+    ]) {
+      const res = JSON.parse(runDispatch('agy', 'pre-command', {
+        cwd: repo,
+        toolCall: { name: 'run_command', args: { CommandLine: cmd } },
+      }, { cwd: repo }))
+      assert.equal(res.decision, 'deny', cmd)
+    }
+
+    for (const cmd of [
+      'cat .agents/hooks.json',
+      'echo "{}" > .sfk/config.json',
+      './.sfk/sfk doctor',
+    ]) {
+      const res = JSON.parse(runDispatch('agy', 'pre-command', {
+        cwd: repo,
+        toolCall: { name: 'run_command', args: { CommandLine: cmd } },
+      }, { cwd: repo }))
+      assert.deepEqual(res, { decision: 'allow' }, cmd)
+    }
+  })
+
+  it('Claude / AGY 権限テンプレートが .sfk/config.json と Read をブロックしていない', () => {
+    const claude = JSON.parse(fs.readFileSync(path.join(KIT_ROOT, 'templates/claude/settings.json'), 'utf8'))
+    const denyWrite = claude.sandbox.filesystem.denyWrite
+    const denyPerms = claude.permissions.deny
+    assert.ok(denyWrite.includes('.sfk/kit'))
+    assert.ok(denyWrite.includes('.claude/settings.json'))
+    assert.equal(denyWrite.includes('.sfk'), false)
+    assert.equal(denyWrite.includes('.sfk/config.json'), false)
+    assert.equal(denyPerms.some(r => r.startsWith('Read(')), false)
+    assert.equal(denyPerms.some(r => r.includes('.sfk/config.json')), false)
+
+    const agy = JSON.parse(fs.readFileSync(path.join(KIT_ROOT, 'templates/agents/permissions-snippet.json'), 'utf8'))
+    assert.equal(agy.permissions.deny.some(r => r.startsWith('read_file(')), false)
+    assert.equal(agy.permissions.deny.some(r => r.includes('.sfk/config.json')), false)
   })
 })

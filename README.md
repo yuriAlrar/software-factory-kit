@@ -38,6 +38,22 @@ curl -fsSL https://raw.githubusercontent.com/yuriAlrar/software-factory-kit/main
 | **Antigravity (AGY)** | `.agents/hooks.json`（`SessionStart`） | セッション開始時に自動同期＆issue 本文を注入 |
 | **手動** | `./.sfk/sfk update` | TTL を無視して今すぐ最新をフェッチ＆再展開 |
 
+## 導入済み PJ のアップグレード
+
+キット本体（`.sfk/kit/`）とエージェント定義は自動同期で最新化されますが、**Git 管理のシム（`.claude/settings.json`・`.agents/hooks.json`・`.githooks/*`・`orca.yaml`・`.worktreeinclude`・`.vscode/tasks.json` 等）は自動更新しません**。`sfk` 側でシムやテンプレートが増えたときは、導入済み PJ のルートで初期化スクリプトを再実行します（非破壊。既存ファイルは維持され、不足ファイルの追加と `.sfk/{sync.sh,run-hook.sh,sfk}` の更新のみ行われます）。
+
+```bash
+./.sfk/sfk update            # まずキット本体を最新化
+bash .sfk/kit/sync/init.sh   # 不足しているシム・テンプレートを補完
+./.sfk/sfk doctor            # 不足・未マージを [WARN] で検出
+```
+
+既存ファイルは上書きされないため、**中身が変わったテンプレートは `doctor` の `[WARN]` を見て手動マージ**します（例: `.claude/settings.json` の `sandbox.filesystem.denyWrite` / `permissions.deny`）。マージ元は `.sfk/kit/templates/` にあります。
+
+## sfk 管理ファイルの保護（AI の書き込み禁止）
+
+`.sfk/kit/`・`.sfk/{sync.sh,run-hook.sh,sfk}`・`.githooks/`・`.agents/`・`orca.yaml`・`.claude/settings.json`・`.claude/agents/` などの sfk 管理ファイルは、**AI エージェントからの書き込みを禁止し、読み取りは許可**します（**`.sfk/config.json` は PJ 固有設定の更新用に例外として書き込み許可**）。Claude Code では `PreToolUse` フック・`permissions.deny`・`sandbox.filesystem.denyWrite` の 3 層、AGY では `PreToolUse` フック（ファイル編集＋シェルコマンド改ざん検知）および任意のグローバル権限スニペット（`templates/agents/permissions-snippet.json`）で止めます。対象の調整は `.sfk/config.json` の `policy.protectedPaths` / `policy.protectedPathsAllow` で行います。詳細は [アーキテクチャ設計 §4](docs/architecture.md) を参照してください。
+
 ## ローカル補助 CLI（`.sfk/sfk`）
 
 ```bash

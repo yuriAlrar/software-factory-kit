@@ -17,6 +17,10 @@ deny() {
   exit 0
 }
 
+if ! reason=$(bash "$LIB_DIR/guard-sfk-command.sh" "$command"); then
+  [ -n "$reason" ] && deny "$reason"
+fi
+
 if ! reason=$(bash "$LIB_DIR/guard-git-commit.sh" "$command"); then
   [ -n "$reason" ] && deny "$reason"
 fi

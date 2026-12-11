@@ -49,8 +49,19 @@
 | `maintainedSpecs` | `string[]` | `[]` | `specsDir` 配下で書き込み・保守を許可する仕様書名の一覧。空ならすべての仕様書は issue 本文のみに書く |
 | `cochangeRules` | `Array<{ name, paths, specs }>` | `[]` | 対象パス変更時に同時更新を要求する保守仕様書ルール（`{name}` プレースホルダ対応） |
 | `retiredPaths` | `Array<{ prefix?, pattern?, keep?, reason }>` | `history.md` 禁止 | 書き込みを禁止する廃止パスルール |
+| `protectedPaths` | `string[]` | sfk 管理ファイル一式（`.sfk/config.json` を除く） | AI エージェントからの書き込みを禁止するパス。末尾 `/` はディレクトリ前方一致、それ以外は完全一致またはその配下。**キーを書くと既定値を置き換える**（`[]` にするとガード無効） |
+| `protectedPathsAllow` | `string[]` | `[]` | `protectedPaths` の例外（エージェントに編集させたいファイル。例: `["orca.yaml"]`） |
 | `customCommitChecks` | `Array<string \| { name?, command, whenPaths? }>` | `[]` | `commit-msg` 時に追加実行する PJ 固有チェックコマンド |
 | `customPrChecks` | `Array<string \| { name?, command, whenPaths? }>` | `[]` | CI の `check-pr` 時に追加実行する PJ 固有チェックコマンド |
+
+### `protectedPaths` / `protectedPathsAllow`
+
+既定では `.sfk/kit/`・`.sfk/.cache/`・`.sfk/{sync.sh,run-hook.sh,sfk,.manifest,.last-deploy}`・`.githooks/`・`.agents/`・`.worktreeinclude`・`orca.yaml`・`.vscode/tasks.json`・`.claude/settings.json`・`.claude/settings.local.json`・`.claude/CLAUDE.md`・`.claude/agents/`・`.claude/skills/harness-issues/`・`.github/workflows/sfk-policy.yml` への書き込みを禁止します（読み取りおよび `.sfk/config.json` の編集は既定で許可。人間の編集も制限しません）。詳細は [アーキテクチャ設計 §4](architecture.md) を参照してください。
+
+```json
+"protectedPaths": [".sfk/kit/", ".githooks/", ".agents/", "orca.yaml"],
+"protectedPathsAllow": ["orca.yaml"]
+```
 
 ### `customCommitChecks` / `customPrChecks` の設定例（`kabel-app-001` の `surface.mjs` 連携）
 

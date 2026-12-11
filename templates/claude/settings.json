@@ -1,6 +1,28 @@
 {
   "sandbox": {
     "enabled": true,
+    "filesystem": {
+      "denyWrite": [
+        ".sfk/kit",
+        ".sfk/.cache",
+        ".sfk/sync.sh",
+        ".sfk/run-hook.sh",
+        ".sfk/sfk",
+        ".sfk/.manifest",
+        ".sfk/.last-deploy",
+        ".githooks",
+        ".agents",
+        ".worktreeinclude",
+        "orca.yaml",
+        ".vscode/tasks.json",
+        ".claude/settings.json",
+        ".claude/settings.local.json",
+        ".claude/CLAUDE.md",
+        ".claude/agents",
+        ".claude/skills/harness-issues",
+        ".github/workflows/sfk-policy.yml"
+      ]
+    },
     "network": {
       "allowedDomains": [
         "github.com",
@@ -11,6 +33,46 @@
       ]
     },
     "enableWeakerNetworkIsolation": true
+  },
+  "permissions": {
+    "deny": [
+      "Edit(.sfk/kit/**)",
+      "Write(.sfk/kit/**)",
+      "Edit(.sfk/.cache/**)",
+      "Write(.sfk/.cache/**)",
+      "Edit(.sfk/sync.sh)",
+      "Write(.sfk/sync.sh)",
+      "Edit(.sfk/run-hook.sh)",
+      "Write(.sfk/run-hook.sh)",
+      "Edit(.sfk/sfk)",
+      "Write(.sfk/sfk)",
+      "Edit(.sfk/.manifest)",
+      "Write(.sfk/.manifest)",
+      "Edit(.sfk/.last-deploy)",
+      "Write(.sfk/.last-deploy)",
+      "Edit(.githooks/**)",
+      "Write(.githooks/**)",
+      "Edit(.agents/**)",
+      "Write(.agents/**)",
+      "Edit(.worktreeinclude)",
+      "Write(.worktreeinclude)",
+      "Edit(orca.yaml)",
+      "Write(orca.yaml)",
+      "Edit(.vscode/tasks.json)",
+      "Write(.vscode/tasks.json)",
+      "Edit(.claude/settings.json)",
+      "Write(.claude/settings.json)",
+      "Edit(.claude/settings.local.json)",
+      "Write(.claude/settings.local.json)",
+      "Edit(.claude/CLAUDE.md)",
+      "Write(.claude/CLAUDE.md)",
+      "Edit(.claude/agents/**)",
+      "Write(.claude/agents/**)",
+      "Edit(.claude/skills/harness-issues/**)",
+      "Write(.claude/skills/harness-issues/**)",
+      "Edit(.github/workflows/sfk-policy.yml)",
+      "Write(.github/workflows/sfk-policy.yml)"
+    ]
   },
   "hooks": {
     "SessionStart": [

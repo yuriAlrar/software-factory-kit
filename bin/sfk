@@ -117,6 +117,16 @@ case "$cmd" in
     check_file ".githooks/pre-commit" "Git pre-commit フック"
     check_file ".githooks/post-checkout" "Git Worktree 自動展開フック"
 
+    if [ -f "${PROJECT_ROOT}/.claude/settings.json" ] && command -v jq >/dev/null 2>&1; then
+      if jq -e '((.sandbox.filesystem.denyWrite // []) | length) > 0' "${PROJECT_ROOT}/.claude/settings.json" >/dev/null 2>&1; then
+        echo "  [OK]   .claude/settings.json の sfk 管理ファイル書き込み禁止（sandbox.filesystem.denyWrite）"
+        ok=$((ok + 1))
+      else
+        echo "  [WARN] .claude/settings.json に sandbox.filesystem.denyWrite がありません（.sfk/kit/templates/claude/settings.json の sandbox.filesystem / permissions.deny をマージしてください）"
+        warn=$((warn + 1))
+      fi
+    fi
+
     if [ -f "${PROJECT_ROOT}/.sfk/config.json" ] && command -v jq >/dev/null 2>&1; then
       if jq empty "${PROJECT_ROOT}/.sfk/config.json" 2>/dev/null; then
         echo "  [OK]   .sfk/config.json の JSON 構文"

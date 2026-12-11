@@ -7,6 +7,9 @@
 | **共通プロセス層** | `sfk` が自動同期・管理 | `.gitignore`（自動展開） | `.sfk/kit/`、`.claude/CLAUDE.md`、`.claude/agents/*.md`、`.claude/skills/harness-issues/`、`.agents/rules/sfk-process.md` |
 | **PJ 固有設定・規約層** | 各 PJ が保守 | Git 管理（`sfk` は上書きしない） | ルート `CLAUDE.md`、`.sfk/config.json`、PJ 固有スキル（`.claude/skills/<custom>/`）、`docs/adr/`、`GLOSSARY.md`、`.claude/launch.json` |
 
+どちらの層も、Git 管理の有無にかかわらず定期更新（`sync.sh` / `./.sfk/sfk update`）で上書きされるのは `.gitignore` 対象の共通プロセス層だけです。Git 管理されたシム（`.claude/settings.json`、`.agents/hooks.json`、`.githooks/*`、`orca.yaml`、`.worktreeinclude`、`.sfk/{config.json,sync.sh,run-hook.sh,sfk}`）は PJ 側の資産として扱い、自動更新しません（新しいシムの追加・更新は `sync/init.sh` の再実行で取り込みます）。
+いずれも AI エージェントからの書き込みは禁止します（§4）。
+
 ## 2. 2 段階同期（Fetch と Deploy の分離）
 
 `.sfk/sync.sh` は、複数 PJ および Orca の並列 Worktree で高速・安全に動くよう、処理を 2 段階に分けています。
@@ -33,13 +36,32 @@
   2. **`.worktreeinclude`（Claude Code 専用）**: Claude Code が worktree を切る際に、`.gitignore` されたハーネス一式を親リポから自動コピーします。
   3. **`orca.yaml`（Orca 専用）**: `scripts.setup` + `wait-for-setup` によりエージェント起動前に展開完了を保証します。
 
-## 4. 外部依存ゼロ設計
+## 4. sfk 管理ファイルへの書き込みガード（読み取り・`.sfk/config.json` 編集は許可）
+
+`sfk` が管理するファイル（ハーネスのシムと自動同期ファイル）は、**AI エージェントからの書き込みだけを禁止し、読み取りは制限しません**（設定の確認・提案はできる）。人間の開発者による編集は制限しません。
+エージェントが設定やフックを書き換えてガードを無効化してしまうこと、および自動同期で消える変更を書き込んでしまうことを防ぐためです。
+
+- **既定の保護対象**（`harness/hooks/lib/common.sh` の `sfk_default_protected_paths`）: `.sfk/kit/`、`.sfk/.cache/`、`.sfk/{sync.sh,run-hook.sh,sfk,.manifest,.last-deploy}`、`.githooks/`、`.agents/`、`.worktreeinclude`、`orca.yaml`、`.vscode/tasks.json`、`.claude/{settings.json,settings.local.json,CLAUDE.md}`、`.claude/agents/`、`.claude/skills/harness-issues/`、`.github/workflows/sfk-policy.yml`（加えて `.sfk/.manifest` 記載ファイルも動的保護）。
+- **既定で編集を許可する例外**: **`.sfk/config.json`**（PJ 固有設定の更新と即時反映のため）、ルート `CLAUDE.md`、`docs/agents/*.md`、`.github/ISSUE_TEMPLATE/`、PJ 固有スキル。
+- PJ 側で `.sfk/config.json` の `policy.protectedPaths` / `policy.protectedPathsAllow` により上書き・例外指定ができます（`.sfk/config.json` 自体も閉じたい場合は `policy.protectedPaths` に追加可能）。
+
+| 層 | 止められる経路 | 対象ツール | 無効化の条件 |
+| --- | --- | --- | --- |
+| **1. `PreToolUse` フック（`guard-sfk-write.sh` / `guard-sfk-command.sh`）** | ファイル編集ツール（`Write` / `Edit` / `write_file` / `edit_file`）およびシェルコマンド経由の書き換え（リダイレクト・`sed -i`・`rm`・`mv`・`cp`・インラインスクリプト等） | Claude Code・AGY | `.sfk/config.json` の設定、または `jq` / キット未展開時はフェイルオープン |
+| **2. `permissions.deny`（`Edit(...)` / `Write(...)` / `write_file(...)`）** | ファイル編集ツール（フックより前段、ツール単位の宣言的拒否） | Claude Code（リポジトリの `.claude/settings.json`）・AGY（任意でグローバル設定に `templates/agents/permissions-snippet.json` を追加） | 設定ファイルを書き換えない限り有効 |
+| **3. `sandbox.filesystem.denyWrite`** | シェル経由の書き換えを OS レベル（macOS Seatbelt / Linux bubblewrap）で拒否 | Claude Code | `sandbox.enabled: false` にしない限り有効 |
+
+- 層 1 は `sfk` 側のコードなので、新しい保護対象を足しても各 PJ の設定ファイルを変更せずに全 PJ へ反映されます。層 2・3 は Git 管理の `.claude/settings.json` にあるため、既存 PJ では手動マージが必要です（`./.sfk/sfk doctor` が不足を `[WARN]` で知らせます）。
+- 自動同期（`SessionStart` / `post-checkout` / `orca.yaml` / VSCode タスク）はフックとして動き、サンドボックス外で実行されるため影響を受けません。一方、**エージェントが Bash から `./.sfk/sfk update` を実行すると層 3 で止まります**（更新は人間または自動同期に任せる運用）。
+- AGY にはリポジトリ単位で配布できる `sandbox.filesystem.denyWrite` が無いため、層 1 の `guard-sfk-command.sh` でシェル経由の改ざんを検知・拒否し、必要に応じてグローバル設定へ `templates/agents/permissions-snippet.json` を追加して強化します。
+
+## 5. 外部依存ゼロ設計
 
 `scripts/*.mjs`・`scripts/policy/*.mjs`・`bin/sfk` はすべて Node.js 標準モジュール＋POSIX シェルのみで動作します。Python プロジェクトやルートに `package.json` が無いモノレポでも `npm install` なしでそのまま利用できます。
 
 PJ 固有の重い検証（例: TypeScript / Vue SFC AST 解析など）が必要な場合は、`.sfk/config.json` の `policy.customCommitChecks` / `policy.customPrChecks` にコマンドを登録して接続します。
 
-## 5. ナレッジとセルフフィードバックの循環
+## 6. ナレッジとセルフフィードバックの循環
 
 - **各 PJ のレビュー観点**: 各 PJ リポジトリの GitHub Wiki（`Review-knowledge`）に `.sfk/sfk wiki` 経由で蓄積します。定期的に汎用的な観点を吸い出し、`sfk` の `harness/agents/code-reviewer.md` やルールへ還元します。
 - **ハーネス・エージェント・フックのセルフフィードバック**: スキル `harness-issues` が既定で `yuriAlrar/software-factory-kit` の GitHub Issue に登録・追記します（公開リポのため PJ の機密情報は抽象化）。
