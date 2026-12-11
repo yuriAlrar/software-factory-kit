@@ -301,6 +301,8 @@ describe('Antigravity (AGY) フック契約', () => {
     assert.equal(denyWrite.includes('.sfk/config.json'), false)
     assert.equal(denyPerms.some(r => r.startsWith('Read(')), false)
     assert.equal(denyPerms.some(r => r.includes('.sfk/config.json')), false)
+    assert.ok(claude.sandbox.network.allowedDomains.includes('registry.npmjs.org'))
+    assert.ok(claude.sandbox.network.allowedDomains.includes('pypi.org'))
 
     const agy = JSON.parse(fs.readFileSync(path.join(KIT_ROOT, 'templates/agents/permissions-snippet.json'), 'utf8'))
     assert.equal(agy.permissions.deny.some(r => r.startsWith('read_file(')), false)
