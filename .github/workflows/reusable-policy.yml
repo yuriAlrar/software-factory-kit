@@ -29,12 +29,16 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
 
-      - name: Checkout software-factory-kit
-        uses: actions/checkout@v4
-        with:
-          repository: yuriAlrar/software-factory-kit
-          ref: ${{ inputs.sfk-ref }}
-          path: .sfk-ci-kit
+      # software-factory-kit は SHA-256 リポジトリのため actions/checkout@v4 に依存せず tarball で取得する（#6）
+      - name: Fetch software-factory-kit
+        env:
+          SFK_REF: ${{ inputs.sfk-ref }}
+        run: |
+          set -euo pipefail
+          mkdir -p .sfk-ci-kit
+          curl -fsSL --max-time 30 -H "User-Agent: sfk-ci" \
+            "https://github.com/yuriAlrar/software-factory-kit/archive/${SFK_REF}.tar.gz" \
+            | tar -xz -C .sfk-ci-kit --strip-components=1
 
       - uses: actions/setup-node@v4
         with:
