@@ -309,3 +309,93 @@ describe('Antigravity (AGY) フック契約', () => {
     assert.equal(agy.permissions.deny.some(r => r.includes('.sfk/config.json')), false)
   })
 })
+
+describe('worktree セッションでの cwd / --head / cd 解決（#7）', () => {
+  function makeRepoWithWorktree(mainBranch, wtBranch) {
+    const mainDir = makeTempRepo(mainBranch, { hooksPath: '.sfk/.githooks' })
+    fs.mkdirSync(path.join(mainDir, 'src'), { recursive: true })
+    fs.writeFileSync(path.join(mainDir, 'src/index.ts'), 'export const x = 1\n')
+    execFileSync('git', ['add', '-A'], { cwd: mainDir, env: cleanEnv(), stdio: 'pipe' })
+    execFileSync('git', ['commit', '-m', 'init'], { cwd: mainDir, env: cleanEnv(), stdio: 'pipe' })
+
+    const wtParent = fs.mkdtempSync(path.join(os.tmpdir(), 'sfk-wt-hook-'))
+    tempDirs.push(wtParent)
+    const wtDir = path.join(wtParent, 'wt')
+    execFileSync('git', ['worktree', 'add', '-b', wtBranch, wtDir], { cwd: mainDir, env: cleanEnv(), stdio: 'pipe' })
+    return { mainDir, wtDir }
+  }
+
+  it('worktree の cwd から gh pr create するときメインではなく worktree の issue 番号で判定する', () => {
+    const { mainDir, wtDir } = makeRepoWithWorktree('feature/issue135', 'feature/issue137')
+
+    // CLAUDE_PROJECT_DIR / SFK_PROJECT_ROOT がメインチェックアウト（#135）でも、cwd が worktree（#137）なら #137 が許可される
+    const okOut = runDispatch('claude', 'pre-bash', {
+      cwd: wtDir,
+      tool_input: { command: 'gh pr create --title "wt pr" --body "issue: #137"' },
+    }, { cwd: mainDir })
+    assert.equal(okOut.trim(), '')
+
+    // worktree 内のサブディレクトリが cwd でも同様に #137 を許可し、メインの #135 だけの本文は拒否する
+    const subDir = path.join(wtDir, 'src')
+    const okSubOut = runDispatch('claude', 'pre-bash', {
+      cwd: subDir,
+      tool_input: { command: 'gh pr create --title "wt pr" --body "issue: #137"' },
+    }, { cwd: mainDir })
+    assert.equal(okSubOut.trim(), '')
+
+    const ngOut = runDispatch('claude', 'pre-bash', {
+      cwd: wtDir,
+      tool_input: { command: 'gh pr create --title "wrong" --body "issue: #135"' },
+    }, { cwd: mainDir })
+    const ngJson = JSON.parse(ngOut)
+    assert.equal(ngJson.hookSpecificOutput.permissionDecision, 'deny')
+    assert.match(ngJson.hookSpecificOutput.permissionDecisionReason, /#137/)
+  })
+
+  it('gh pr create に --head が明示されていれば cwd に関わらず --head のブランチを最優先で判定する', () => {
+    const { mainDir } = makeRepoWithWorktree('feature/issue135', 'feature/issue137')
+
+    const okOut = runDispatch('claude', 'pre-bash', {
+      cwd: mainDir,
+      tool_input: { command: 'gh pr create --head feature/issue137 --title "t" --body "issue: #137"' },
+    }, { cwd: mainDir })
+    assert.equal(okOut.trim(), '')
+
+    const ngOut = runDispatch('claude', 'pre-bash', {
+      cwd: mainDir,
+      tool_input: { command: 'gh pr create --head feature/issue137 --title "t" --body "issue: #135"' },
+    }, { cwd: mainDir })
+    assert.equal(JSON.parse(ngOut).hookSpecificOutput.permissionDecision, 'deny')
+    assert.match(JSON.parse(ngOut).hookSpecificOutput.permissionDecisionReason, /#137/)
+  })
+
+  it('コマンド中の cd <worktree> && gh pr create でも移動先のブランチで判定する', () => {
+    const { mainDir, wtDir } = makeRepoWithWorktree('feature/issue135', 'feature/issue137')
+
+    const okOut = runDispatch('claude', 'pre-bash', {
+      cwd: mainDir,
+      tool_input: { command: `cd "${wtDir}" && gh pr create --title "t" --body "issue: #137"` },
+    }, { cwd: mainDir })
+    assert.equal(okOut.trim(), '')
+
+    const ngOut = runDispatch('claude', 'pre-bash', {
+      cwd: mainDir,
+      tool_input: { command: `cd "${wtDir}" && gh pr create --title "t" --body "issue: #135"` },
+    }, { cwd: mainDir })
+    assert.equal(JSON.parse(ngOut).hookSpecificOutput.permissionDecision, 'deny')
+    assert.match(JSON.parse(ngOut).hookSpecificOutput.permissionDecisionReason, /#137/)
+  })
+
+  it('worktree の SessionStart でメインチェックアウトの issue が誤注入されない', () => {
+    const { mainDir, wtDir: nonIssueWt } = makeRepoWithWorktree('feature/issue135', 'claude/work-branch')
+
+    const nonIssueOut = JSON.parse(runDispatch('claude', 'session-start', { cwd: nonIssueWt }, { cwd: mainDir }))
+    assert.match(nonIssueOut.hookSpecificOutput.additionalContext, /claude\/work-branch/)
+    assert.doesNotMatch(nonIssueOut.hookSpecificOutput.additionalContext, /#135/)
+
+    const { mainDir: mainDir2, wtDir: issueWt } = makeRepoWithWorktree('feature/issue135', 'feature/issue137')
+    const issueOut = JSON.parse(runDispatch('claude', 'session-start', { cwd: issueWt }, { cwd: mainDir2 }))
+    assert.match(issueOut.hookSpecificOutput.additionalContext, /issue #137/)
+    assert.doesNotMatch(issueOut.hookSpecificOutput.additionalContext, /issue #135/)
+  })
+})

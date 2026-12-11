@@ -1,14 +1,21 @@
 #!/bin/bash
-# Claude Code PreToolUse (Bash) アダプタ: git commit ガード + gh pr create ガード
+# Claude Code PreToolUse (Bash) アダプタ: sfk 管理保護 + git commit ガード + gh pr create ガード
+# フック入力の cwd（worktree を含む）を最優先で基準にする（#7）。
 set -u
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd -P)
 LIB_DIR=$(cd "$SCRIPT_DIR/../lib" && pwd -P)
+# shellcheck source=../lib/common.sh
+. "$LIB_DIR/common.sh"
 
 input=$(cat)
 command -v jq >/dev/null 2>&1 || exit 0
 
-export SFK_PROJECT_ROOT="${SFK_PROJECT_ROOT:-${CLAUDE_PROJECT_DIR:-.}}"
+hook_cwd=$(printf '%s' "$input" | jq -r '.cwd // ""' 2>/dev/null || true)
+[ -n "$hook_cwd" ] && export SFK_HOOK_CWD="$hook_cwd"
+SFK_PROJECT_ROOT=$(sfk_resolve_hook_root "$hook_cwd")
+export SFK_PROJECT_ROOT
+
 command=$(printf '%s' "$input" | jq -r '.tool_input.command // ""' 2>/dev/null || true)
 [ -z "$command" ] && exit 0
 

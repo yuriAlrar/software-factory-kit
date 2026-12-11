@@ -1,9 +1,11 @@
 #!/bin/bash
-# Antigravity (AGY) PreToolUse (run_command) アダプタ: git commit ガード + gh pr create ガード
+# Antigravity (AGY) PreToolUse (run_command) アダプタ: sfk 管理保護 + git commit ガード + gh pr create ガード
 set -u
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd -P)
 LIB_DIR=$(cd "$SCRIPT_DIR/../lib" && pwd -P)
+# shellcheck source=../lib/common.sh
+. "$LIB_DIR/common.sh"
 
 input=$(cat)
 if ! command -v jq >/dev/null 2>&1; then
@@ -12,9 +14,9 @@ if ! command -v jq >/dev/null 2>&1; then
 fi
 
 workdir=$(printf '%s' "$input" | jq -r '.cwd // .workspacePaths[0] // ""' 2>/dev/null || true)
-if [ -n "$workdir" ] && [ -d "$workdir" ]; then
-  export SFK_PROJECT_ROOT="$workdir"
-fi
+[ -n "$workdir" ] && export SFK_HOOK_CWD="$workdir"
+SFK_PROJECT_ROOT=$(sfk_resolve_hook_root "$workdir")
+export SFK_PROJECT_ROOT
 
 pass() {
   printf '{"decision":"allow"}\n'

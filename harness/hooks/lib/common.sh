@@ -41,6 +41,55 @@ sfk_extract_issue_number() {
   printf '%s' "$branch" | sed -nE "s#${ere}#\1#p"
 }
 
+# 引数 $1: フック入力 JSON から取った cwd（空でもよい）。
+# cwd が存在するディレクトリならその git トップレベル（worktree 自身のルート）を返す。
+# cwd が取れない場合のみ既存の SFK_PROJECT_ROOT / CLAUDE_PROJECT_DIR を予備として使う。
+sfk_resolve_hook_root() {
+  local hook_cwd="${1:-}"
+  if [ -n "$hook_cwd" ] && [ -d "$hook_cwd" ]; then
+    local top
+    top=$(git -C "$hook_cwd" rev-parse --show-toplevel 2>/dev/null || true)
+    if [ -n "$top" ] && [ -d "$top" ]; then
+      printf '%s' "$top"
+      return 0
+    fi
+    (cd "$hook_cwd" && pwd -P)
+    return 0
+  fi
+  printf '%s' "${SFK_PROJECT_ROOT:-${CLAUDE_PROJECT_DIR:-.}}"
+}
+
+# コマンド文字列内の `git -C <dir>` または `cd <dir> && ...` から判定先リポジトリルートを解決する。
+# 引数 $1: コマンド文字列、$2: 基準ディレクトリ（既定 SFK_HOOK_CWD または SFK_PROJECT_ROOT）
+sfk_resolve_command_dir() {
+  local cmd="${1:-}"
+  local base="${2:-${SFK_HOOK_CWD:-${SFK_PROJECT_ROOT:-.}}}"
+  local target=""
+
+  # 1. git -C <dir> を優先的に拾う（引用符・裸パス対応）
+  target=$(printf '%s' "$cmd" | sed -nE 's/.*(^|[^[:alnum:]_-])git[[:space:]]+-C[[:space:]]+("([^"]+)"|'"'"'([^'"'"']+)'"'"'|([^[:space:];|&]+)).*/\3\4\5/p' | head -1)
+
+  # 2. 無ければコマンド中の cd <dir>（&& や ; の手前）を拾う
+  if [ -z "$target" ]; then
+    target=$(printf '%s' "$cmd" | sed -nE 's/.*(^|[[:space:];&|])cd[[:space:]]+("([^"]+)"|'"'"'([^'"'"']+)'"'"'|([^[:space:];|&]+))([[:space:]]*(&&|;|$)).*/\3\4\5/p' | head -1)
+  fi
+
+  if [ -n "$target" ] && [ "$target" != "-" ]; then
+    case "$target" in
+      "~") target="$HOME" ;;
+      "~/"*) target="${HOME}/${target#~/}" ;;
+      /*) ;;
+      *) target="${base}/${target}" ;;
+    esac
+    if [ -d "$target" ]; then
+      sfk_resolve_hook_root "$target"
+      return 0
+    fi
+  fi
+
+  sfk_resolve_hook_root "$base"
+}
+
 # 引数 $1: ファイルパス。リポジトリ直下からの相対パスを stdout に出力する。
 # カレントディレクトリをリポジトリルートにしてから呼ぶ。
 # リポジトリ外の絶対パスなら 1 を返す（symlink 下でも一致するよう物理・論理パスの両方で照らす）。
@@ -50,10 +99,32 @@ sfk_relative_path() {
   root_p=$(pwd -P)
   root_l=$(pwd -L)
   case "$file" in
-    "$root_p"/*) printf '%s' "${file#"$root_p"/}" ;;
-    "$root_l"/*) printf '%s' "${file#"$root_l"/}" ;;
-    /*) return 1 ;;
-    *) printf '%s' "${file#./}" ;;
+    "$root_p"/*) printf '%s' "${file#"$root_p"/}"; return 0 ;;
+    "$root_l"/*) printf '%s' "${file#"$root_l"/}"; return 0 ;;
+    /*)
+      # macOS の /var -> /private/var や symlink 下の絶対パスを物理パスへ解決して再照合する
+      local dir="$file" tail="" base="" phys_dir="" phys_file=""
+      while [ "$dir" != "/" ] && [ "$dir" != "." ] && [ ! -d "$dir" ]; do
+        base=$(basename "$dir")
+        if [ -z "$tail" ]; then
+          tail="$base"
+        else
+          tail="${base}/${tail}"
+        fi
+        dir=$(dirname "$dir")
+      done
+      if [ -d "$dir" ]; then
+        phys_dir=$(cd "$dir" 2>/dev/null && pwd -P || true)
+        if [ -n "$phys_dir" ]; then
+          phys_file="${phys_dir%/}${tail:+/${tail}}"
+          case "$phys_file" in
+            "$root_p"/*) printf '%s' "${phys_file#"$root_p"/}"; return 0 ;;
+          esac
+        fi
+      fi
+      return 1
+      ;;
+    *) printf '%s' "${file#./}"; return 0 ;;
   esac
 }
 
