@@ -1,0 +1,68 @@
+#!/bin/bash
+# git pre-commit フック本体（.sfk/config.json の commands.preCommitTest を実行）
+set -u
+
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd -P)
+LIB_DIR=$(cd "$SCRIPT_DIR/../lib" && pwd -P)
+# shellcheck source=../lib/common.sh
+. "$LIB_DIR/common.sh"
+
+ROOT=$(git rev-parse --show-toplevel 2>/dev/null || pwd -P)
+cd "$ROOT" || exit 1
+export SFK_PROJECT_ROOT="$ROOT"
+
+# マージコミットはスキップ
+git rev-parse -q --verify MERGE_HEAD >/dev/null 2>&1 && exit 0
+
+test_cmd=$(sfk_config_get '.commands.preCommitTest' '')
+[ -z "$test_cmd" ] && exit 0
+
+# テスト対象パス（testWatchPaths が空なら全ファイル対象）
+paths=()
+if [ -f ".sfk/config.json" ] && command -v jq >/dev/null 2>&1; then
+  while IFS= read -r p; do
+    [ -n "$p" ] && paths+=("$p")
+  done < <(jq -r '.commands.testWatchPaths[]? // empty' .sfk/config.json 2>/dev/null || true)
+fi
+
+if [ "${#paths[@]}" -gt 0 ]; then
+  changed=$(git status --porcelain -- "${paths[@]}" 2>/dev/null || true)
+  [ -z "$changed" ] && exit 0
+  fingerprint=$(
+    {
+      git diff HEAD -- "${paths[@]}"
+      git ls-files --others --exclude-standard -z -- "${paths[@]}" | xargs -0 shasum 2>/dev/null || true
+    } | shasum | cut -d' ' -f1
+  )
+else
+  changed=$(git status --porcelain 2>/dev/null || true)
+  [ -z "$changed" ] && exit 0
+  fingerprint=$(
+    {
+      git diff HEAD
+      git ls-files --others --exclude-standard -z | xargs -0 shasum 2>/dev/null || true
+    } | shasum | cut -d' ' -f1
+  )
+fi
+
+cache=".sfk/.last-passed-tests"
+[ -f "$cache" ] && [ "$(cat "$cache")" = "$fingerprint" ] && exit 0
+
+# Node / nvm 環境を必要に応じて読み込む
+sfk_ensure_node >/dev/null 2>&1 || true
+
+echo "[テスト] コミット前の全件テスト（${test_cmd}）を流しています…" >&2
+log=$(sh -c "$test_cmd" 2>&1)
+status=$?
+if [ "$status" -eq 0 ]; then
+  mkdir -p "$(dirname "$cache")"
+  echo "$fingerprint" > "$cache"
+  printf '%s\n' "$log" | grep -E '^ *(Test Files|Tests|passed|ok )' | tail -10 >&2 || true
+  exit 0
+fi
+
+{
+  echo "[テスト] コミット前テスト（${test_cmd}）が失敗したため、コミットを止めました。原因を直してからコミットし直す（テストの期待値を実装に合わせて書き換えないこと）。"
+  printf '%s\n' "$log" | grep -E 'FAIL|ERROR|AssertionError|Expected|Received|Test Files|Tests |timed out|not ok' | head -60
+} >&2
+exit 1

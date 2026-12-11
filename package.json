@@ -1,0 +1,13 @@
+{
+  "name": "software-factory-kit",
+  "version": "0.1.0",
+  "description": "Generic AI agent harness, IDD policy engine, and auto-sync toolkit (sfk) for Claude Code, Antigravity (AGY), VSCode, and Orca.",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "test": "node --test tests/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

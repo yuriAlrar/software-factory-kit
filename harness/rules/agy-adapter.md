@@ -1,0 +1,59 @@
+<!-- このファイルは sfk（software-factory-kit）が自動同期で管理します。プロジェクト固有の規約はリポジトリルートの CLAUDE.md と .sfk/config.json を参照してください。 -->
+
+# 共通開発プロセス（Antigravity / AGY 読み替えガイド）
+
+このリポジトリの共通開発プロセス正本は `.claude/CLAUDE.md`、プロジェクト固有の規約・技術スタック・コマンドはリポジトリルートの `CLAUDE.md` および `.sfk/config.json` にあります。コードの変更やレビューを行う前に、作業に関係する節を確認してください。
+
+このファイルでは、Antigravity（AGY）で同じ Issue 駆動開発（IDD）とサブエージェント・オーケストレーションを回すための要点と読み替えを定めます。
+
+## issue 駆動とブランチ・コミット
+
+- 作業は GitHub issue で切ります（無ければユーザーと決めて `.github/ISSUE_TEMPLATE/feature.yml` の形で立てる）。
+- `.sfk/config.json` の `git.branchFrom`（既定 `origin/main`）から `feature/issue<N>` を切って作業します。
+- `main`・`staging` 等のリリースブランチには直接コミットしません。設定や資料の小さな直しで issue が要らないときだけ、コミットメッセージに `No-Issue: <理由>` を書きます。
+- 機能の仕様は **作業の issue 本文** に書きます。保守する仕様書（`.sfk/config.json` の `policy.maintainedSpecs`）に触れるときだけ対応する仕様書も直し、PR 本文に `## 仕様の変更点`（`.sfk/sfk spec-changes` の出力）を貼ります。
+- コミットはひとまとまりの作業と最終確認が終わった時点で行います（`--no-verify` 等で `.githooks/` を飛ばさない）。
+- プッシュと PR は、ユーザーに言われたとき、または手順 7 の条件を満たしたときに `review-requester` に任せて行います。
+
+## 進め方を選ぶ（シングルエージェントか、オーケストレーションか）
+
+作業を始める前にメインが重さを判断し、最初の返答で 1 行だけ伝えます（ユーザー指定があればそれに従う）。
+
+- **シングルエージェント**: UI の微調整、原因が明確なバグ修正、数ファイル・要件追加 1〜2 個までの作業、調査・質問回答、設定変更、試作。
+- **オーケストレーション**: 新機能や計算ロジックの追加、要件が多い・曖昧で確認が要る作業、複数画面・ファイルにまたがる変更、テストの独立性を特に保ちたい変更。
+
+## AGY でのサブエージェント・オーケストレーション
+
+5 担当のプロンプト正本は `.claude/agents/<担当>.md` を共用します（二重管理しません）。
+
+### 呼び出し方
+
+1. 呼び出す担当の `.claude/agents/<担当>.md` を `read_file` で読む。
+2. frontmatter の説明と本文をそのまま使って `define_subagent` で担当を定義する（同じ会話で 2 回目以降は定義済みを再利用する）。
+3. `invoke_subagent` で実行する。完了通知は自動で届くためポーリングしない。
+
+| 担当（`Name`） | プロンプト正本 | `EnableWriteTools` | 推奨 `Model` | 役割と情報の隔離 |
+| --- | --- | --- | --- | --- |
+| `spec-writer` | `.claude/agents/spec-writer.md` | `true` | `pro`（または `inherit`） | 機能の仕様を issue 本文へ、保守対象のみ `<specsDir>` へ書く |
+| `implementer` | `.claude/agents/implementer.md` | `true` | `inherit` | 確定した仕様どおりに実装する（テスト・仕様書・issue は触らない） |
+| `unit-tester` | `.claude/agents/unit-tester.md` | `true` | `inherit` | 仕様と「要件と関数の対応表」だけから単体テストを書く（実装の説明を渡さない） |
+| `code-reviewer` | `.claude/agents/code-reviewer.md` | `true` | `pro`（または `inherit`） | 実装・テストをレビューし、この PJ の Wiki（`.sfk/sfk wiki`）を更新する（実装・テスト・仕様書は触らない） |
+| `review-requester` | `.claude/agents/review-requester.md` | `true` | `flash` | ブランチを push して `.sfk/sfk pr-base` 宛てに PR を出す（コード・仕様・issue は触らない） |
+
+### 手順（1〜7）
+
+手順 1〜7（1: 仕様 → 2: 実装 → 3: テスト → 4: 判定 → 5: レビュー（3 回差し戻しで打ち止め）→ 6: 最終確認 → 7: レビュー依頼と振り返り）は `.claude/CLAUDE.md` に従います。
+
+- オーケストレーション時は、メインは仕様・実装・テストを自分で書かず、受け渡し・判定・最終確認・振り返りを担います。
+- `unit-tester` へは「issue 番号（と保守仕様書のパス）」と「`implementer` 報告の『要件と関数の対応表』」だけを渡します。実装の中身・説明・想定ケースは渡しません。
+- `code-reviewer` からの差し戻しは、「実装担当への指摘」を `implementer` に、「テスト担当への指摘」を `unit-tester` に、それぞれ該当箇所だけを渡します。
+- 手順 7 では `review-requester` を `invoke_subagent` でバックグラウンド起動し、その間にメインがスキル `harness-issues`（`.claude/skills/harness-issues/SKILL.md`）で振り返り、改善点があれば `sfk` リポジトリの issue に積みます。
+
+### `.claude/` の記述の AGY 向け読み替え
+
+`.claude/CLAUDE.md`・`.claude/agents/*.md` の中で Claude Code 固有の名前が出た場合は以下のように読み替えます。
+
+- ツール名: `Read` → `read_file`、`Write` → `write_file`、`Edit` → `edit_file`、`Bash` → `run_command`
+- スキル: `.agents/skills.json` 経由で `.claude/skills/`（`harness-issues` および PJ 固有スキル）が読み込まれる
+- フック: `.agents/hooks.json` が `.sfk/run-hook.sh` 経由で `.claude/settings.json` と同一のガード・同期を行う
+- PR 本文末尾の署名行は任意（AGY で作成した場合は `🤖 Generated with Antigravity` としてもよい）

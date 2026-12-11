@@ -1,0 +1,289 @@
+#!/usr/bin/env node
+/**
+ * 各プロジェクトのレビューのナレッジ（GitHub の Wiki）を読み書きする。
+ * Wiki はブランチの無い別の git リポジトリ（<リポジトリ>.wiki.git）。
+ * 手元の写しは OS の一時フォルダ（環境変数 REVIEW_KNOWLEDGE_DIR で変更可）にプロジェクトごとに置く。
+ *
+ *   node scripts/review-knowledge.mjs pull            写しを最新にする（無ければ clone）。読む前に必ず流す
+ *   node scripts/review-knowledge.mjs path            写しの場所を出す
+ *   node scripts/review-knowledge.mjs push "<理由>"   直したページを Wiki に入れる（目次を作り直してから push）
+ */
+import { spawnSync } from 'node:child_process'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { loadConfig, resolveProjectRoot } from './config.mjs'
+
+/** 観点（ページの並び順） */
+export const SECTIONS = [
+  { key: 'project-rules', title: 'このプロジェクトの規則', prefix: 'PR' },
+  { key: 'general', title: '一般的なコーディング規則', prefix: 'GN' },
+  { key: 'testing', title: 'テストコード', prefix: 'TS' },
+  { key: 'security', title: 'セキュリティ', prefix: 'SC' },
+  { key: 'performance', title: 'パフォーマンス', prefix: 'PF' },
+]
+
+export const TOP_PAGE = 'Review-knowledge'
+export const GUIDE_PAGE = 'Review-knowledge-guide'
+export const HISTORY_PAGE = 'Review-knowledge-history'
+/** スクリプトが作るページ（手で直さない） */
+export const GENERATED_FILES = [`${TOP_PAGE}.md`, '_Sidebar.md']
+
+export const sectionPage = key => `Review-knowledge-${key}`
+
+/**
+ * Git リモート URL からローカルキャッシュディレクトリ用の安全なスラッグを生成する。
+ * @param {string | null} remoteUrl
+ * @param {string} fallbackName
+ */
+export function repoSlugOf(remoteUrl, fallbackName = 'project') {
+  if (remoteUrl) {
+    const cleaned = remoteUrl.trim().replace(/\.git$/, '')
+    const match = /[:/]([^/:]+\/[^/:]+)$/.exec(cleaned)
+    if (match) return match[1].replace(/[^A-Za-z0-9._-]+/g, '-')
+  }
+  return fallbackName.replace(/[^A-Za-z0-9._-]+/g, '-') || 'project'
+}
+
+/** プロジェクトごとの Wiki ローカルキャッシュパスを解決する */
+export function resolveLocalDir(root = resolveProjectRoot()) {
+  if (process.env.REVIEW_KNOWLEDGE_DIR) return process.env.REVIEW_KNOWLEDGE_DIR
+  const result = spawnSync('git', ['-C', root, 'remote', 'get-url', 'origin'], { encoding: 'utf8' })
+  const url = result.status === 0 ? result.stdout.trim() : null
+  const slug = repoSlugOf(url, path.basename(root))
+  return path.join(os.tmpdir(), `sfk-${slug}-review-knowledge`)
+}
+
+/**
+ * 観点のページから項目を読む。`### <ID>` の見出しと、その次の空でない行（太字の見出し文）。
+ * @param {string} text
+ * @returns {{ id: string, title: string }[]}
+ */
+export function parseItems(text) {
+  const lines = text.split('\n')
+  const items = []
+  for (let index = 0; index < lines.length; index++) {
+    const heading = /^###\s+([A-Z]{2}-\d{3})\s*$/.exec(lines[index])
+    if (!heading) continue
+    const next = lines.slice(index + 1).find(line => line.trim() !== '') ?? ''
+    const title = /^\*\*(.+)\*\*\s*$/.exec(next.trim())?.[1] ?? ''
+    items.push({ id: heading[1], title })
+  }
+  return items
+}
+
+/** 項目へのリンク（Wiki のページ名とアンカー。`### PR-001` のアンカーは `#pr-001`） */
+export const itemLink = (sectionKey, id) => `${sectionPage(sectionKey)}#${id.toLowerCase()}`
+
+/**
+ * 目次（観点 → 項目の 2 段の入れ子のリスト）。
+ * @param {{ key: string, title: string, items: { id: string, title: string }[] }[]} sections
+ * @param {{ withTitles?: boolean }} [options]
+ */
+export function buildToc(sections, { withTitles = true } = {}) {
+  const lines = []
+  for (const section of sections) {
+    lines.push(`- [${section.title}](${sectionPage(section.key)})（${section.items.length} 項目）`)
+    for (const item of section.items) {
+      const title = withTitles ? item.title : shorten(item.title.replaceAll('`', ''), 28)
+      lines.push(`  - [${item.id}](${itemLink(section.key, item.id)})${title ? ` ${escapeLinkText(title)}` : ''}`)
+    }
+  }
+  return lines.join('\n')
+}
+
+function shorten(text, max) {
+  const chars = [...text]
+  return chars.length <= max ? text : `${chars.slice(0, max).join('')}…`
+}
+
+function escapeLinkText(text) {
+  return text.replace(/([[\]])/g, '\\$1')
+}
+
+/** トップのページ（全てスクリプトが作る） */
+export function buildTopPage(sections) {
+  const total = sections.reduce((sum, section) => sum + section.items.length, 0)
+  return [
+    '# レビューのナレッジ',
+    '',
+    '<!-- このページと _Sidebar は sfk（.sfk/sfk wiki push）が作る。手で直さない。 -->',
+    '',
+    `コードレビューで見つけた観点。レビュー担当（\`.claude/agents/code-reviewer.md\`）が足し・直し・統合・廃止する。目的・読み方・書き方・見直しの決まりは [Review-knowledge-guide](${GUIDE_PAGE})、統合・廃止の記録は [Review-knowledge-history](${HISTORY_PAGE})。`,
+    '',
+    `## 目次（${total} 項目）`,
+    '',
+    buildToc(sections),
+    '',
+  ].join('\n')
+}
+
+/** サイドバー（全てスクリプトが作る） */
+export function buildSidebar(sections) {
+  return [
+    `**[レビューのナレッジ](${TOP_PAGE})**`,
+    '',
+    `- [書き方・見直しの決まり](${GUIDE_PAGE})`,
+    `- [変更履歴](${HISTORY_PAGE})`,
+    '',
+    buildToc(sections, { withTitles: false }),
+    '',
+  ].join('\n')
+}
+
+/** 写しの観点のページを読んで、目次の材料にする */
+export function readSections(dir) {
+  return SECTIONS.map((section) => {
+    const file = path.join(dir, `${sectionPage(section.key)}.md`)
+    const text = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : ''
+    return { ...section, items: parseItems(text) }
+  })
+}
+
+/**
+ * 衝突の印のある文章を、両方を残して解く（変更履歴を同時に足したとき）。
+ * @param {string} text
+ * @returns {string | null}
+ */
+export function resolveUnion(text) {
+  const out = []
+  let state = 'outside'
+  let ours = []
+  let theirs = []
+  for (const line of text.split('\n')) {
+    if (line.startsWith('<<<<<<< ')) {
+      if (state !== 'outside') return null
+      state = 'ours'
+      ours = []
+      theirs = []
+    }
+    else if (line.startsWith('|||||||') && state === 'ours') {
+      state = 'base'
+    }
+    else if (line === '=======' && (state === 'ours' || state === 'base')) {
+      state = 'theirs'
+    }
+    else if (line.startsWith('>>>>>>> ') && state === 'theirs') {
+      out.push(...ours, ...theirs.filter(item => !ours.includes(item)))
+      state = 'outside'
+    }
+    else if (state === 'ours') ours.push(line)
+    else if (state === 'theirs') theirs.push(line)
+    else if (state === 'outside') out.push(line)
+  }
+  return state === 'outside' ? out.join('\n') : null
+}
+
+function run(command, args, options = {}) {
+  const result = spawnSync(command, args, { encoding: 'utf8', ...options })
+  if (result.error) throw new Error(`${command} を動かせません: ${result.error.message}`)
+  return result
+}
+
+function gitIn(localDir, args, { allowFail = false } = {}) {
+  const result = run('git', ['-C', localDir, ...args])
+  if (result.status !== 0 && !allowFail) {
+    throw new Error(`git ${args.join(' ')} が失敗しました（${result.status}）\n${(result.stderr || result.stdout).trim()}`)
+  }
+  return result
+}
+
+/** Wiki のリポジトリの URL（origin の URL の .git を .wiki.git にする） */
+export function wikiUrl(root = resolveProjectRoot()) {
+  const result = run('git', ['-C', root, 'remote', 'get-url', 'origin'])
+  if (result.status !== 0) throw new Error('origin の URL を読めません。')
+  return result.stdout.trim().replace(/(\.git)?$/, '.wiki.git')
+}
+
+function pull(root, localDir) {
+  if (!fs.existsSync(path.join(localDir, '.git'))) {
+    fs.mkdirSync(path.dirname(localDir), { recursive: true })
+    // 雛形（.git/hooks の見本）は写さない。サンドボックスが .git/hooks への書き込みを止めるため
+    const result = run('git', ['clone', '-q', '--template=', wikiUrl(root), localDir])
+    if (result.status !== 0) throw new Error(`Wiki を clone できません（GitHub リポジトリで Wiki が有効化され、最初の 1 ページが作られているか確認してください）。\n${result.stderr.trim()}`)
+    return
+  }
+  gitIn(localDir, ['pull', '-q', '--rebase', '--autostash'])
+}
+
+function continueRebaseResolvingHistory(localDir) {
+  for (let round = 0; round < 20; round++) {
+    const conflicted = gitIn(localDir, ['diff', '--name-only', '--diff-filter=U']).stdout.split('\n').filter(Boolean)
+    if (conflicted.length === 0) return
+    const other = conflicted.filter(file => file !== `${HISTORY_PAGE}.md`)
+    const file = path.join(localDir, `${HISTORY_PAGE}.md`)
+    const resolved = other.length === 0 ? resolveUnion(fs.readFileSync(file, 'utf8')) : null
+    if (resolved === null) {
+      gitIn(localDir, ['rebase', '--abort'], { allowFail: true })
+      throw new Error(`Wiki の同じページを、ほかの人が同時に直しました（${conflicted.join('、')}）。pull して最新を読み、直し直してから push し直す。`)
+    }
+    fs.writeFileSync(file, resolved)
+    gitIn(localDir, ['add', `${HISTORY_PAGE}.md`])
+    const result = run('git', ['-C', localDir, '-c', 'core.editor=true', 'rebase', '--continue'])
+    if (result.status === 0) return
+  }
+  throw new Error('rebase を続けられません。')
+}
+
+function regenerate(localDir) {
+  const sections = readSections(localDir)
+  fs.writeFileSync(path.join(localDir, `${TOP_PAGE}.md`), buildTopPage(sections))
+  fs.writeFileSync(path.join(localDir, '_Sidebar.md'), buildSidebar(sections))
+}
+
+function push(localDir, message) {
+  if (!message) throw new Error('push の理由を渡す（例: "#86 の 1 回目のレビュー。GN-001 の例と件数を更新"）。')
+  if (!fs.existsSync(path.join(localDir, '.git'))) throw new Error('写しがありません。先に pull する。')
+  gitIn(localDir, ['checkout', '--', ...GENERATED_FILES], { allowFail: true })
+  gitIn(localDir, ['add', '-A'])
+  if (gitIn(localDir, ['diff', '--cached', '--quiet'], { allowFail: true }).status !== 0) gitIn(localDir, ['commit', '-q', '-m', message])
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    gitIn(localDir, ['fetch', '-q', 'origin'])
+    if (gitIn(localDir, ['rebase', '-q', 'origin/master'], { allowFail: true }).status !== 0) continueRebaseResolvingHistory(localDir)
+    regenerate(localDir)
+    gitIn(localDir, ['add', ...GENERATED_FILES])
+    const indexCommitted = gitIn(localDir, ['diff', '--cached', '--quiet'], { allowFail: true }).status !== 0
+    if (indexCommitted) gitIn(localDir, ['commit', '-q', '-m', `目次を作り直す（${message}）`])
+    if (gitIn(localDir, ['push', '-q', 'origin', 'HEAD:master'], { allowFail: true }).status === 0) return
+    if (indexCommitted) gitIn(localDir, ['reset', '-q', '--hard', 'HEAD~1'])
+  }
+  throw new Error('Wiki に push できませんでした（3 回）。少し待って push し直す。')
+}
+
+function main(argv) {
+  const [command, message] = argv
+  const root = resolveProjectRoot()
+  const config = loadConfig(root)
+  if (config.wiki?.enabled === false) {
+    console.log('[レビューのナレッジ] .sfk/config.json で wiki.enabled が false のためスキップしました。')
+    return 0
+  }
+  const localDir = resolveLocalDir(root)
+  try {
+    if (command === 'pull') {
+      pull(root, localDir)
+      console.log(`レビューのナレッジ: ${localDir} を最新にしました。`)
+    }
+    else if (command === 'path') {
+      console.log(localDir)
+    }
+    else if (command === 'push') {
+      push(localDir, message)
+      console.log('レビューのナレッジを Wiki に入れました。')
+    }
+    else {
+      console.error('使い方: .sfk/sfk wiki pull | path | push "<理由>"')
+      return 2
+    }
+    return 0
+  }
+  catch (error) {
+    console.error(`[レビューのナレッジ] ${error.message}`)
+    return 1
+  }
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  process.exitCode = main(process.argv.slice(2))
+}

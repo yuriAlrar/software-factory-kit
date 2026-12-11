@@ -1,0 +1,56 @@
+{
+  "kit": {
+    "repo": "yuriAlrar/software-factory-kit",
+    "ref": "main",
+    "feedbackRepo": "yuriAlrar/software-factory-kit",
+    "autoSync": true,
+    "syncIntervalSeconds": 3600
+  },
+  "project": {
+    "name": "my-python-service",
+    "docsDir": "docs",
+    "specsDir": "docs/specs"
+  },
+  "git": {
+    "branchFrom": "origin/main",
+    "defaultBaseBranch": "main",
+    "releaseBranches": ["main", "staging"],
+    "issueBranch": "^feature/issue(\\d+)$",
+    "trailers": {
+      "noIssue": "No-Issue",
+      "specUnchanged": "Spec-Unchanged"
+    }
+  },
+  "commands": {
+    "test": "python -m pytest -p no:cacheprovider -q",
+    "testChanged": "python -m pytest -p no:cacheprovider -q",
+    "lint": "ruff check .",
+    "typecheck": "pyright",
+    "preCommitTest": "python -m pytest -p no:cacheprovider -q",
+    "testWatchPaths": [
+      "src",
+      "service",
+      "cms",
+      "payment",
+      "test",
+      "tests",
+      "pyproject.toml",
+      "*.py"
+    ]
+  },
+  "policy": {
+    "maintainedSpecs": [],
+    "cochangeRules": [],
+    "retiredPaths": [
+      {
+        "pattern": "^docs/specs/[^/]+/history\\.md$",
+        "reason": "保守する仕様書の変更履歴（history.md）は作成しません。変更の記録は git 履歴と issue に残します。"
+      }
+    ],
+    "customCommitChecks": [],
+    "customPrChecks": []
+  },
+  "wiki": {
+    "enabled": true
+  }
+}

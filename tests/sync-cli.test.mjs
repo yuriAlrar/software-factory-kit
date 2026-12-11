@@ -1,0 +1,202 @@
+import assert from 'node:assert/strict'
+import { execFileSync, spawnSync } from 'node:child_process'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { afterEach, describe, it } from 'node:test'
+
+const KIT_ROOT = path.resolve(import.meta.dirname, '..')
+const tempDirs = []
+
+function cleanEnv(extra = {}) {
+  const env = {}
+  for (const [k, v] of Object.entries(process.env)) {
+    if (!k.startsWith('GIT_')) env[k] = v
+  }
+  return { ...env, ...extra }
+}
+
+function makeTempDir(prefix) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix))
+  tempDirs.push(dir)
+  return dir
+}
+
+function initGitRepo(dir, branch = 'main') {
+  const env = cleanEnv()
+  execFileSync('git', ['init', '-b', branch], { cwd: dir, env, stdio: 'pipe' })
+  execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: dir, env, stdio: 'pipe' })
+  execFileSync('git', ['config', 'user.name', 'Test'], { cwd: dir, env, stdio: 'pipe' })
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop()
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+describe('init / sync / sfk CLI / Worktree / Git hooks E2E', () => {
+  it('init.sh がプリセット・シム・Orca/VSCode/Claude/AGY 設定を配置し、同期ファイルが gitignore される', () => {
+    const repo = makeTempDir('sfk-e2e-proj-')
+    initGitRepo(repo)
+    // PJ 固有ファイルを事前に用意
+    fs.writeFileSync(path.join(repo, 'CLAUDE.md'), '# PJ固有規約\n')
+    fs.mkdirSync(path.join(repo, '.claude/skills/my-custom-skill'), { recursive: true })
+    fs.writeFileSync(path.join(repo, '.claude/skills/my-custom-skill/SKILL.md'), '# custom\n')
+
+    execFileSync('bash', [path.join(KIT_ROOT, 'install.sh'), '--preset', 'python', '--target', repo], {
+      cwd: repo,
+      env: cleanEnv({ SFK_LOCAL_SOURCE: KIT_ROOT }),
+      stdio: 'pipe',
+    })
+
+    // 配置確認
+    for (const rel of [
+      '.sfk/config.json',
+      '.sfk/sync.sh',
+      '.sfk/run-hook.sh',
+      '.sfk/sfk',
+      '.sfk/kit/VERSION',
+      '.claude/settings.json',
+      '.claude/CLAUDE.md',
+      '.claude/agents/spec-writer.md',
+      '.claude/agents/implementer.md',
+      '.claude/agents/unit-tester.md',
+      '.claude/agents/code-reviewer.md',
+      '.claude/agents/review-requester.md',
+      '.claude/skills/harness-issues/SKILL.md',
+      '.agents/hooks.json',
+      '.agents/skills.json',
+      '.agents/rules/sfk-process.md',
+      '.vscode/tasks.json',
+      'orca.yaml',
+      '.githooks/commit-msg',
+      '.githooks/pre-commit',
+    ]) {
+      assert.equal(fs.existsSync(path.join(repo, rel)), true, `${rel} が存在すること`)
+    }
+
+    // PJ 固有ファイルが保持されていること
+    assert.equal(fs.readFileSync(path.join(repo, 'CLAUDE.md'), 'utf8'), '# PJ固有規約\n')
+    assert.equal(fs.existsSync(path.join(repo, '.claude/skills/my-custom-skill/SKILL.md')), true)
+
+    // プリセット反映確認
+    const cfg = JSON.parse(fs.readFileSync(path.join(repo, '.sfk/config.json'), 'utf8'))
+    assert.equal(cfg.commands.lint, 'ruff check .')
+    assert.equal(cfg.kit.feedbackRepo, 'yuriAlrar/software-factory-kit')
+
+    // git status に自動同期ファイルが出ないこと
+    const status = execFileSync('git', ['status', '--porcelain'], { cwd: repo, env: cleanEnv(), encoding: 'utf8' })
+    assert.doesNotMatch(status, /\.sfk\/kit/)
+    assert.doesNotMatch(status, /\.claude\/CLAUDE\.md/)
+    assert.doesNotMatch(status, /\.claude\/agents\//)
+    assert.doesNotMatch(status, /\.agents\/rules\/sfk-process\.md/)
+
+    // ./.sfk/sfk status / doctor / version が動作すること
+    const ver = execFileSync(path.join(repo, '.sfk/sfk'), ['version'], { cwd: repo, env: cleanEnv(), encoding: 'utf8' }).trim()
+    assert.equal(ver, fs.readFileSync(path.join(KIT_ROOT, 'VERSION'), 'utf8').trim())
+
+    const sfkStatus = execFileSync(path.join(repo, '.sfk/sfk'), ['status'], { cwd: repo, env: cleanEnv(), encoding: 'utf8' })
+    assert.match(sfkStatus, /git hooks:\s+\.githooks/)
+
+    const doctor = execFileSync(path.join(repo, '.sfk/sfk'), ['doctor'], { cwd: repo, env: cleanEnv(), encoding: 'utf8' })
+    assert.match(doctor, /\[OK\]\s+orca\.yaml/)
+    assert.match(doctor, /\[OK\]\s+\.vscode\/tasks\.json/)
+  })
+
+  it('キット側のファイル削除時にマニフェスト管理で旧ファイルだけを掃除し、PJ 固有ファイルを保護する', () => {
+    const fakeKit = makeTempDir('sfk-fake-kit-')
+    fs.cpSync(KIT_ROOT, fakeKit, {
+      recursive: true,
+      filter: src => !src.includes(`${path.sep}.git`) && !src.includes(`${path.sep}tests`),
+    })
+    fs.writeFileSync(path.join(fakeKit, 'harness/agents/temp-agent.md'), '# temp\n')
+
+    const repo = makeTempDir('sfk-manifest-proj-')
+    initGitRepo(repo)
+    fs.mkdirSync(path.join(repo, '.claude/agents'), { recursive: true })
+    fs.writeFileSync(path.join(repo, '.claude/agents/pj-custom.md'), '# keep me\n')
+
+    execFileSync('bash', [path.join(fakeKit, 'sync/init.sh'), '--target', repo], {
+      cwd: repo,
+      env: cleanEnv({ SFK_LOCAL_SOURCE: fakeKit }),
+      stdio: 'pipe',
+    })
+    assert.equal(fs.existsSync(path.join(repo, '.claude/agents/temp-agent.md')), true)
+    assert.equal(fs.existsSync(path.join(repo, '.claude/agents/pj-custom.md')), true)
+
+    // キット側から temp-agent.md を削除して update
+    fs.rmSync(path.join(fakeKit, 'harness/agents/temp-agent.md'))
+    execFileSync(path.join(repo, '.sfk/sfk'), ['update'], {
+      cwd: repo,
+      env: cleanEnv({ SFK_LOCAL_SOURCE: fakeKit }),
+      stdio: 'pipe',
+    })
+
+    assert.equal(fs.existsSync(path.join(repo, '.claude/agents/temp-agent.md')), false, 'キットから消えたファイルが掃除されること')
+    assert.equal(fs.existsSync(path.join(repo, '.claude/agents/pj-custom.md')), true, 'PJ 固有ファイルが残ること')
+  })
+
+  it('Orca 相当の新規 git worktree で sync.sh 実行によりハーネスが展開され、git commit-msg フックとカスタムチェックが機能する', () => {
+    const repo = makeTempDir('sfk-wt-main-')
+    initGitRepo(repo)
+
+    execFileSync('bash', [path.join(KIT_ROOT, 'sync/init.sh'), '--preset', 'default', '--target', repo], {
+      cwd: repo,
+      env: cleanEnv({ SFK_LOCAL_SOURCE: KIT_ROOT }),
+      stdio: 'pipe',
+    })
+
+    // 初回コミット（No-Issue トレーラー付き）
+    execFileSync('git', ['add', '-A'], { cwd: repo, env: cleanEnv(), stdio: 'pipe' })
+    // No-Issue 無しは commit-msg フックで止まること
+    const blocked = spawnSync('git', ['commit', '-m', '初回設定'], { cwd: repo, env: cleanEnv(), encoding: 'utf8' })
+    assert.notEqual(blocked.status, 0)
+    assert.match(blocked.stderr, /issue のブランチ/)
+
+    // No-Issue 付きなら通ること
+    execFileSync('git', ['commit', '-m', '初回設定\n\nNo-Issue: sfk 導入'], { cwd: repo, env: cleanEnv(), stdio: 'pipe' })
+
+    // Orca のように新規 worktree を作成（.gitignore された .sfk/kit や .claude/agents は空）
+    const wtDir = path.join(makeTempDir('sfk-wt-parent-'), 'wt-task1')
+    execFileSync('git', ['worktree', 'add', '-b', 'feature/issue1', wtDir], { cwd: repo, env: cleanEnv(), stdio: 'pipe' })
+    assert.equal(fs.existsSync(path.join(wtDir, '.claude/CLAUDE.md')), false)
+
+    // orca.yaml の scripts.setup と同様に .sfk/sync.sh を実行
+    execFileSync('bash', [path.join(wtDir, '.sfk/sync.sh')], {
+      cwd: wtDir,
+      env: cleanEnv({ SFK_LOCAL_SOURCE: KIT_ROOT }),
+      stdio: 'pipe',
+    })
+    assert.equal(fs.existsSync(path.join(wtDir, '.claude/CLAUDE.md')), true)
+    assert.equal(fs.existsSync(path.join(wtDir, '.agents/rules/sfk-process.md')), true)
+  })
+
+  it('オフラインかつキャッシュ無しでも sync.sh と AGY run-hook.sh がフェイルオープンする', () => {
+    const repo = makeTempDir('sfk-offline-proj-')
+    const emptyCache = makeTempDir('sfk-empty-cache-')
+    initGitRepo(repo)
+    execFileSync('bash', [path.join(KIT_ROOT, 'sync/init.sh'), '--skip-sync', '--target', repo], {
+      cwd: repo,
+      env: cleanEnv({ SFK_LOCAL_SOURCE: KIT_ROOT }),
+      stdio: 'pipe',
+    })
+
+    // オフライン同期でも exit 0
+    execFileSync('bash', [path.join(repo, '.sfk/sync.sh'), '--quiet'], {
+      cwd: repo,
+      env: cleanEnv({ SFK_OFFLINE: '1', SFK_CACHE_DIR: emptyCache }),
+      stdio: 'pipe',
+    })
+
+    // 未展開のまま AGY フックを呼んでも有効な JSON で allow を返す
+    const agyOut = execFileSync('bash', [path.join(repo, '.sfk/run-hook.sh'), 'agy', 'pre-command'], {
+      cwd: repo,
+      env: cleanEnv({ SFK_OFFLINE: '1', SFK_CACHE_DIR: emptyCache }),
+      input: JSON.stringify({ cwd: repo, toolCall: { name: 'run_command', args: { CommandLine: 'ls' } } }),
+      encoding: 'utf8',
+    })
+    assert.deepEqual(JSON.parse(agyOut), { decision: 'allow' })
+  })
+})

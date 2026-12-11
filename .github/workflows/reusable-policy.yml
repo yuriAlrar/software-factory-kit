@@ -1,0 +1,59 @@
+name: Reusable IDD Policy Check (sfk)
+
+on:
+  workflow_call:
+    inputs:
+      sfk-ref:
+        description: "software-factory-kit の参照 ref（既定 main）"
+        required: false
+        type: string
+        default: "main"
+      node-version:
+        description: "Node.js バージョン"
+        required: false
+        type: string
+        default: "22"
+
+jobs:
+  policy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    steps:
+      - name: Checkout target repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+
+      - name: Checkout software-factory-kit
+        uses: actions/checkout@v4
+        with:
+          repository: yuriAlrar/software-factory-kit
+          ref: ${{ inputs.sfk-ref }}
+          path: .sfk-ci-kit
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ inputs.node-version }}
+
+      - name: Run sfk policy check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SFK_PROJECT_ROOT: ${{ github.workspace }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          printf '%s' "$PR_BODY" > "$RUNNER_TEMP/pr-body.md"
+          node .sfk-ci-kit/scripts/policy/check-pr.mjs \
+            --base-ref "$BASE_REF" \
+            --head-ref "$HEAD_REF" \
+            --base "$BASE_SHA" \
+            --head "$HEAD_SHA" \
+            --body-file "$RUNNER_TEMP/pr-body.md"

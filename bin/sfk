@@ -1,0 +1,189 @@
+#!/bin/bash
+# sfk ローカル補助 CLI 本体（導入先 PJ からは ./.sfk/sfk 経由で実行）
+set -eu
+
+BIN_DIR=$(cd "$(dirname "$0")" && pwd -P)
+KIT_DIR=$(cd "$BIN_DIR/.." && pwd -P)
+
+if [ -n "${SFK_PROJECT_ROOT:-}" ] && [ -d "${SFK_PROJECT_ROOT}" ]; then
+  PROJECT_ROOT=$(cd "$SFK_PROJECT_ROOT" && pwd -P)
+else
+  PROJECT_ROOT=$(git rev-parse --show-toplevel 2>/dev/null || pwd -P)
+fi
+export SFK_PROJECT_ROOT="$PROJECT_ROOT"
+export SFK_KIT_DIR="$KIT_DIR"
+
+ensure_node() {
+  if command -v node >/dev/null 2>&1; then
+    return 0
+  fi
+  export NVM_DIR="${NVM_DIR:-$HOME/.nvm}"
+  if [ -s "$NVM_DIR/nvm.sh" ]; then
+    set +u
+    # shellcheck disable=SC1091
+    . "$NVM_DIR/nvm.sh" >/dev/null 2>&1
+    nvm use >/dev/null 2>&1
+    set -u
+  fi
+  if ! command -v node >/dev/null 2>&1; then
+    echo "[sfk] エラー: node が見つかりません（Node.js 20 以上をインストールしてください）。" >&2
+    exit 1
+  fi
+}
+
+cmd="${1:-help}"
+shift 2>/dev/null || true
+
+case "$cmd" in
+  update|fetch)
+    exec bash "${PROJECT_ROOT}/.sfk/sync.sh" --force "$@"
+    ;;
+  sync)
+    exec bash "${PROJECT_ROOT}/.sfk/sync.sh" "$@"
+    ;;
+  version|--version|-v)
+    if [ -f "${KIT_DIR}/VERSION" ]; then
+      cat "${KIT_DIR}/VERSION"
+    else
+      echo "unknown"
+    fi
+    ;;
+  status)
+    echo "=== sfk status ==="
+    echo "プロジェクト: ${PROJECT_ROOT}"
+    if [ -f "${KIT_DIR}/VERSION" ]; then
+      echo "キット版:     $(tr -d '[:space:]' < "${KIT_DIR}/VERSION")"
+    fi
+    if [ -f "${PROJECT_ROOT}/.sfk/config.json" ] && command -v jq >/dev/null 2>&1; then
+      echo "取得元:       $(jq -r '(.kit.repo // "yuriAlrar/software-factory-kit") + "@" + (.kit.ref // "main")' "${PROJECT_ROOT}/.sfk/config.json")"
+      echo "FB登録先:     $(jq -r '.kit.feedbackRepo // .kit.repo // "yuriAlrar/software-factory-kit"' "${PROJECT_ROOT}/.sfk/config.json")"
+      echo "自動同期:     $(jq -r 'if .kit.autoSync == false then "off" else "on" end' "${PROJECT_ROOT}/.sfk/config.json")（TTL: $(jq -r '.kit.syncIntervalSeconds // 3600' "${PROJECT_ROOT}/.sfk/config.json")秒）"
+    fi
+    if [ -f "${PROJECT_ROOT}/.sfk/.last-deploy" ]; then
+      echo "最終展開:"
+      sed 's/^/  /' "${PROJECT_ROOT}/.sfk/.last-deploy"
+    else
+      echo "最終展開:     未展開（./.sfk/sfk update を実行してください）"
+    fi
+    if [ -f "${PROJECT_ROOT}/.sfk/.manifest" ]; then
+      count=$(wc -l < "${PROJECT_ROOT}/.sfk/.manifest" | tr -d '[:space:]')
+      echo "同期ファイル: ${count} 件"
+    fi
+    hooks_path=$(git -C "$PROJECT_ROOT" config --get core.hooksPath 2>/dev/null || echo "未設定")
+    echo "git hooks:    ${hooks_path}"
+    ;;
+  doctor)
+    echo "=== sfk doctor ==="
+    ok=0
+    warn=0
+    check_bin() {
+      if command -v "$1" >/dev/null 2>&1; then
+        echo "  [OK]   $1 ($(command -v "$1"))"
+        ok=$((ok + 1))
+      else
+        echo "  [WARN] $1 が見つかりません（$2）"
+        warn=$((warn + 1))
+      fi
+    }
+    check_file() {
+      if [ -f "${PROJECT_ROOT}/$1" ]; then
+        echo "  [OK]   $1"
+        ok=$((ok + 1))
+      else
+        echo "  [WARN] $1 がありません（$2）"
+        warn=$((warn + 1))
+      fi
+    }
+    check_bin git "必須"
+    check_bin node "ポリシー判定・Wiki・PRベース判定に必要"
+    check_bin jq "フック JSON 入出力に必要"
+    check_bin curl "GitHub からの自動取得に必要"
+    check_bin tar "アーカイブ展開に必要"
+    check_bin gh "issue/PR 連携に必要"
+
+    check_file ".sfk/config.json" "PJ 設定"
+    check_file ".sfk/sync.sh" "自動同期ブートストラップ"
+    check_file ".sfk/run-hook.sh" "フックディスパッチャ"
+    check_file ".sfk/kit/VERSION" "キット未展開（./.sfk/sfk update を実行）"
+    check_file ".claude/settings.json" "Claude Code フック"
+    check_file ".claude/CLAUDE.md" "共通プロセス正本（./.sfk/sfk update で生成）"
+    check_file ".agents/hooks.json" "Antigravity フック"
+    check_file ".agents/skills.json" "Antigravity スキル設定"
+    check_file ".agents/rules/sfk-process.md" "AGY ルール（./.sfk/sfk update で生成）"
+    check_file ".vscode/tasks.json" "VSCode folderOpen 自動同期"
+    check_file "orca.yaml" "Orca Worktree 自動同期"
+    check_file ".githooks/commit-msg" "Git commit-msg フック"
+    check_file ".githooks/pre-commit" "Git pre-commit フック"
+
+    if [ -f "${PROJECT_ROOT}/.sfk/config.json" ] && command -v jq >/dev/null 2>&1; then
+      if jq empty "${PROJECT_ROOT}/.sfk/config.json" 2>/dev/null; then
+        echo "  [OK]   .sfk/config.json の JSON 構文"
+        ok=$((ok + 1))
+      else
+        echo "  [NG]   .sfk/config.json の JSON が壊れています"
+        warn=$((warn + 1))
+      fi
+    fi
+
+    hooks_path=$(git -C "$PROJECT_ROOT" config --get core.hooksPath 2>/dev/null || true)
+    if [ "$hooks_path" = ".githooks" ]; then
+      echo "  [OK]   git core.hooksPath = .githooks"
+      ok=$((ok + 1))
+    else
+      echo "  [WARN] git core.hooksPath = ${hooks_path:-未設定}（git config core.hooksPath .githooks を実行してください）"
+      warn=$((warn + 1))
+    fi
+
+    echo "--- 結果: OK ${ok} / WARN・NG ${warn} ---"
+    ;;
+  pr-base)
+    ensure_node
+    exec node "${KIT_DIR}/scripts/pr-base.mjs" "$@"
+    ;;
+  spec-changes)
+    ensure_node
+    exec node "${KIT_DIR}/scripts/policy/specs.mjs" changes "$@"
+    ;;
+  spec-next)
+    ensure_node
+    exec node "${KIT_DIR}/scripts/policy/specs.mjs" next "$@"
+    ;;
+  wiki)
+    ensure_node
+    exec node "${KIT_DIR}/scripts/review-knowledge.mjs" "$@"
+    ;;
+  check-commit)
+    ensure_node
+    exec node "${KIT_DIR}/scripts/policy/check-commit.mjs" "$@"
+    ;;
+  check-pr)
+    ensure_node
+    exec node "${KIT_DIR}/scripts/policy/check-pr.mjs" "$@"
+    ;;
+  help|--help|-h)
+    cat <<'EOF'
+sfk（software-factory-kit）補助 CLI
+
+使い方: ./.sfk/sfk <コマンド> [引数...]
+
+同期・管理:
+  update | fetch       TTL を無視して最新の sfk を手動フェッチ＆展開
+  sync                 TTL 判定付きで同期・展開
+  status               適用中の版・取得元・同期ファイル数・git hooks 状態を表示
+  doctor               依存ツール・設定ファイル・フックの健全性を診断
+  version              適用中の sfk バージョンを表示
+
+開発ワークフロー:
+  pr-base [--why]      積み上げ PR の宛先ブランチを判定
+  spec-changes         保守する仕様書の変更一覧（## 仕様の変更点）を出力
+  spec-next <名前>     保守する仕様書で次に使う要件番号を採番
+  wiki pull|path|push  このリポジトリの GitHub Wiki（Review-knowledge）を操作
+  check-commit <file>  commit-msg ポリシー判定を手動実行
+  check-pr [opts]      PR ポリシー判定を手動実行
+EOF
+    ;;
+  *)
+    echo "[sfk] 不明なコマンド: ${cmd}（./.sfk/sfk help を参照してください）" >&2
+    exit 2
+    ;;
+esac

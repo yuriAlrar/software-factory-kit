@@ -1,0 +1,40 @@
+name: 機能・修正
+description: 作業を 1 つ切る。機能の仕様はこの issue に書く（IDD）
+body:
+  - type: textarea
+    id: purpose
+    attributes:
+      label: 目的
+      description: なぜやるか。だれの何が良くなるか
+    validations:
+      required: true
+  - type: textarea
+    id: requirements
+    attributes:
+      label: 要件
+      description: 1 つずつ番号を振る（R1, R2…）。条件・結果・境界と例を書く。テストは「#<この issue> R3」のようにここを根拠にする
+      value: |
+        - R1:
+        - R2:
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: 受け入れ条件
+      description: 終わったと言える条件（確かめ方つき）
+    validations:
+      required: true
+  - type: textarea
+    id: out-of-scope
+    attributes:
+      label: 対象外
+  - type: textarea
+    id: spec-changes
+    attributes:
+      label: 保守する仕様書の変更
+      description: 保守する仕様書（.sfk/config.json の policy.maintainedSpecs）に触れるときだけ書く。1 行に 1 つの要件。番号は ./.sfk/sfk spec-next <名前> で出す
+      placeholder: |
+        - 足す: <仕様名> R12 <見出し> — <何を決めるか>
+        - 変える: <仕様名> R5 <見出し> — <何をどう変えるか>
+        - 消す: <仕様名> R3 <見出し> — <理由>

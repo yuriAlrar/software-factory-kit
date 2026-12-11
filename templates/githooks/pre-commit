@@ -1,0 +1,12 @@
+#!/bin/bash
+# git pre-commit フックシム（.sfk/run-hook.sh へ委譲）
+set -u
+
+ROOT=$(git rev-parse --show-toplevel 2>/dev/null || pwd -P)
+export SFK_PROJECT_ROOT="$ROOT"
+
+if [ -x "${ROOT}/.sfk/run-hook.sh" ]; then
+  exec bash "${ROOT}/.sfk/run-hook.sh" git pre-commit "$@"
+fi
+
+exit 0

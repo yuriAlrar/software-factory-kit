@@ -1,0 +1,10 @@
+.DS_Store
+*.log
+node_modules/
+.sfk/kit/
+.sfk/.cache/
+.sfk/.manifest
+.sfk/.last-deploy
+.claude/settings.local.json
+.claude/.last-passed-tests
+.claude/worktrees/

@@ -1,0 +1,62 @@
+{
+  "kit": {
+    "repo": "yuriAlrar/software-factory-kit",
+    "ref": "main",
+    "feedbackRepo": "yuriAlrar/software-factory-kit",
+    "autoSync": true,
+    "syncIntervalSeconds": 3600
+  },
+  "project": {
+    "name": "my-nuxt-app",
+    "docsDir": "docs",
+    "specsDir": "docs/specs"
+  },
+  "git": {
+    "branchFrom": "origin/main",
+    "defaultBaseBranch": "staging",
+    "releaseBranches": ["main", "staging"],
+    "issueBranch": "^feature/issue(\\d+)$",
+    "trailers": {
+      "noIssue": "No-Issue",
+      "specUnchanged": "Spec-Unchanged"
+    }
+  },
+  "commands": {
+    "test": "npm test",
+    "testChanged": "npm run test:changed",
+    "lint": "npm run lint",
+    "typecheck": "npm run typecheck",
+    "preCommitTest": "npm test",
+    "testWatchPaths": [
+      "app",
+      "server",
+      "shared",
+      "tests",
+      "scripts",
+      "nuxt.config.ts",
+      "vitest.config.mts",
+      "eslint.config.mjs",
+      "package.json",
+      "tsconfig.json",
+      "*.ts",
+      "*.mts",
+      "*.mjs",
+      "*.vue"
+    ]
+  },
+  "policy": {
+    "maintainedSpecs": [],
+    "cochangeRules": [],
+    "retiredPaths": [
+      {
+        "pattern": "^docs/specs/[^/]+/history\\.md$",
+        "reason": "保守する仕様書の変更履歴（history.md）は作成しません。変更の記録は git 履歴と issue に残します。"
+      }
+    ],
+    "customCommitChecks": [],
+    "customPrChecks": []
+  },
+  "wiki": {
+    "enabled": true
+  }
+}

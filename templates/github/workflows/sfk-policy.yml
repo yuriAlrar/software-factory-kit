@@ -1,0 +1,13 @@
+name: Policy Check (sfk)
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+
+jobs:
+  policy:
+    uses: yuriAlrar/software-factory-kit/.github/workflows/reusable-policy.yml@main
