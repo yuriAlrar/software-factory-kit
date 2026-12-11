@@ -4,10 +4,10 @@
 
 | 層 | 管理場所 | Git 管理（導入 PJ 側） | 内容 |
 | --- | --- | --- | --- |
-| **共通プロセス層** | `sfk` が自動同期・管理 | `.gitignore`（自動展開） | `.sfk/kit/`、`.claude/CLAUDE.md`、`.claude/agents/*.md`、`.claude/skills/harness-issues/`、`.agents/rules/sfk-process.md` |
+| **共通プロセス層** | `sfk` が自動同期・管理 | `.gitignore`（自動展開） | `.sfk/kit/`、`.sfk/.githooks/`、`.claude/CLAUDE.md`、`.claude/agents/*.md`、`.claude/skills/harness-issues/`、`.agents/rules/sfk-process.md`、`.worktreeinclude`（未追跡時） |
 | **PJ 固有設定・規約層** | 各 PJ が保守 | Git 管理（`sfk` は上書きしない） | ルート `CLAUDE.md`、`.sfk/config.json`、PJ 固有スキル（`.claude/skills/<custom>/`）、`docs/adr/`、`GLOSSARY.md`、`.claude/launch.json` |
 
-どちらの層も、Git 管理の有無にかかわらず定期更新（`sync.sh` / `./.sfk/sfk update`）で上書きされるのは `.gitignore` 対象の共通プロセス層だけです。Git 管理されたシム（`.claude/settings.json`、`.agents/hooks.json`、`.githooks/*`、`orca.yaml`、`.worktreeinclude`、`.sfk/{config.json,sync.sh,run-hook.sh,sfk}`）は PJ 側の資産として扱い、自動更新しません（新しいシムの追加・更新は `sync/init.sh` の再実行で取り込みます）。
+自動同期（`sync.sh`）は `.gitignore` 対象の共通プロセス層（ハーネス本体・シム実体・Git フック実体 `.sfk/.githooks/`）だけを更新するため、作業中ブランチの `git status` を汚しません。起動トリガーや宣言的権限を持つ Git 管理テンプレート（`.claude/settings.json`・`.agents/hooks.json`・`orca.yaml`・`.vscode/tasks.json` 等）に未反映の変更がある場合は自動検知して通知し、開発者が **`./.sfk/sfk update`** を実行すると `scripts/upgrade-templates.mjs` が PJ 固有設定を壊さずに非破壊自動マージします（`kit.autoUpgradeTemplates: true` にすれば自動同期時に即適用も可能）。
 いずれも AI エージェントからの書き込みは禁止します（§4）。
 
 ## 2. 2 段階同期（Fetch と Deploy の分離）

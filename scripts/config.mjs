@@ -15,6 +15,8 @@ export const DEFAULT_CONFIG = Object.freeze({
     ref: 'main',
     feedbackRepo: 'yuriAlrar/software-factory-kit',
     autoSync: true,
+    autoUpgradeTemplates: false,
+    desktopNotify: false,
     syncIntervalSeconds: 3600,
   },
   project: {

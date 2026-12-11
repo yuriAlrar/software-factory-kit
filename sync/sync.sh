@@ -1,17 +1,19 @@
 #!/bin/bash
 # sfk（software-factory-kit）ブートストラップ同期スクリプト
 # 2段階（Step 1: TTL 付き Fetch → Step 2: Worktree/PJ への Deploy）で最新ハーネスを配置する。
-# 使い方: sync.sh [--force] [--quiet] [--status-file <path>]
+# 使い方: sync.sh [--force] [--quiet] [--no-upgrade-check] [--status-file <path>]
 set -u
 
 FORCE=0
 QUIET=0
+NO_UPGRADE_CHECK=0
 STATUS_FILE=""
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --force|-f) FORCE=1; shift ;;
     --quiet|-q) QUIET=1; shift ;;
+    --no-upgrade-check) NO_UPGRADE_CHECK=1; shift ;;
     --status-file) STATUS_FILE="${2:-}"; shift 2 ;;
     *) shift ;;
   esac
@@ -30,6 +32,16 @@ write_status() {
       printf 'state=%s\n' "$state"
       printf 'detail=%s\n' "$detail"
     } > "$STATUS_FILE" 2>/dev/null || true
+  fi
+}
+
+send_desktop_notify() {
+  local title="$1"
+  local body="$2"
+  if command -v osascript >/dev/null 2>&1; then
+    osascript -e "display notification \"${body//\"/\\\"}\" with title \"${title//\"/\\\"}\"" >/dev/null 2>&1 || true
+  elif command -v notify-send >/dev/null 2>&1; then
+    notify-send "$title" "$body" >/dev/null 2>&1 || true
   fi
 }
 
@@ -68,9 +80,35 @@ fi
 REPO=$(cfg_get '.kit.repo' 'yuriAlrar/software-factory-kit')
 REF=$(cfg_get '.kit.ref' 'main')
 TTL=$(cfg_get '.kit.syncIntervalSeconds' '3600')
+AUTO_UPGRADE_TPL=$(cfg_get '.kit.autoUpgradeTemplates' 'false')
+DESKTOP_NOTIFY=$(cfg_get '.kit.desktopNotify' 'false')
 LAST_DEPLOY="${PROJECT_ROOT}/.sfk/.last-deploy"
 PREV_STAMP=""
 [ -f "$LAST_DEPLOY" ] && PREV_STAMP=$(head -1 "$LAST_DEPLOY" 2>/dev/null || true)
+
+check_template_upgrades() {
+  [ "$NO_UPGRADE_CHECK" -eq 1 ] && return 0
+  local upgrade_script="${PROJECT_ROOT}/.sfk/kit/scripts/upgrade-templates.mjs"
+  [ -f "$upgrade_script" ] || return 0
+  command -v node >/dev/null 2>&1 || return 0
+
+  if [ "$AUTO_UPGRADE_TPL" = "true" ]; then
+    SFK_PROJECT_ROOT="$PROJECT_ROOT" SFK_KIT_DIR="${PROJECT_ROOT}/.sfk/kit" \
+      node "$upgrade_script" --apply >&2 2>/dev/null || true
+    return 0
+  fi
+
+  local pending
+  pending=$(SFK_PROJECT_ROOT="$PROJECT_ROOT" SFK_KIT_DIR="${PROJECT_ROOT}/.sfk/kit" \
+    node "$upgrade_script" --check --brief 2>/dev/null || true)
+  if [ -n "$pending" ]; then
+    local notice="シム/設定テンプレートの更新があります（${pending}）。反映するには ./.sfk/sfk update を実行してください。"
+    echo "[sfk] ${notice}" >&2
+    if [ "$DESKTOP_NOTIFY" = "true" ]; then
+      send_desktop_notify "sfk ($(basename "$PROJECT_ROOT"))" "$notice"
+    fi
+  fi
+}
 
 deploy_from_source() {
   local src_dir="$1"
@@ -84,6 +122,7 @@ deploy_from_source() {
 
   if [ "$FORCE" -eq 0 ] && [ -n "$PREV_STAMP" ] && [ "$PREV_STAMP" = "$stamp" ] && [ -f "${PROJECT_ROOT}/.sfk/kit/VERSION" ]; then
     write_status "up-to-date" "$stamp"
+    check_template_upgrades
     return 0
   fi
 
@@ -100,6 +139,7 @@ deploy_from_source() {
       log "再展開しました（v${ver} / ${stamp}）。"
       write_status "redeployed" "v${ver} (${stamp})"
     fi
+    check_template_upgrades
   else
     log "警告: 展開に失敗しました（フェイルオープンで続行）。"
     write_status "error" "deploy-failed"
@@ -109,7 +149,6 @@ deploy_from_source() {
 # ローカルソースモード（開発・テスト用）
 if [ -n "${SFK_LOCAL_SOURCE:-}" ] && [ -d "${SFK_LOCAL_SOURCE}" ]; then
   local_rev=$(git -C "$SFK_LOCAL_SOURCE" rev-parse --short HEAD 2>/dev/null || echo "local")
-  # ローカルソースのファイル更新も検知できるよう、mtimes のハッシュをスタンプに含める
   local_hash=$(find "$SFK_LOCAL_SOURCE" -maxdepth 4 -not -path '*/.git/*' -type f -exec ls -l {} + 2>/dev/null | shasum | cut -c1-12 || echo "0")
   deploy_from_source "$SFK_LOCAL_SOURCE" "local@${local_rev}@${local_hash}"
   exit 0
@@ -160,7 +199,6 @@ if [ "$need_fetch" -eq 1 ] && [ "${SFK_OFFLINE:-0}" != "1" ]; then
       -H "User-Agent: sfk-sync" \
       "https://api.github.com/repos/${REPO}/commits/${REF}" 2>/dev/null | tr -d '[:space:]' || true)
 
-    # API 失敗時（レート制限等）は git ls-remote にフォールバック
     if [ -z "$remote_sha" ] && command -v git >/dev/null 2>&1; then
       remote_sha=$(git ls-remote "https://github.com/${REPO}.git" "refs/heads/${REF}" "refs/tags/${REF}" 2>/dev/null | head -1 | awk '{print $1}' || true)
     fi
@@ -169,7 +207,6 @@ if [ "$need_fetch" -eq 1 ] && [ "${SFK_OFFLINE:-0}" != "1" ]; then
       mkdir -p "$CACHE_SLOT"
       printf '%s\n' "$now_epoch" > "$CACHE_TIME_FILE" 2>/dev/null || true
     else
-      # tarball を取得（ブランチ名・タグ名・SHA すべて archive/<ref>.tar.gz で取得可能）
       tmp_dir=$(mktemp -d 2>/dev/null || mktemp -d -t sfk)
       tarball="${tmp_dir}/kit.tar.gz"
       if curl -fsSL --max-time 15 -H "User-Agent: sfk-sync" \

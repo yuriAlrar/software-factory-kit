@@ -36,7 +36,25 @@ shift 2>/dev/null || true
 
 case "$cmd" in
   update|fetch)
-    exec bash "${PROJECT_ROOT}/.sfk/sync.sh" --force "$@"
+    kit_only=0
+    pass_args=()
+    for arg in "$@"; do
+      if [ "$arg" = "--kit-only" ]; then
+        kit_only=1
+      else
+        pass_args+=("$arg")
+      fi
+    done
+    # 1. 最新キット本体とハーネス（.gitignore 側）を強制フェッチ＆展開
+    bash "${PROJECT_ROOT}/.sfk/sync.sh" --force --no-upgrade-check "${pass_args[@]+"${pass_args[@]}"}"
+    # 2. シム更新・不足テンプレート補完・.claude/settings.json 等の非破壊自動マージを実行
+    if [ "$kit_only" -eq 0 ]; then
+      latest_upgrader="${PROJECT_ROOT}/.sfk/kit/scripts/upgrade-templates.mjs"
+      if [ -f "$latest_upgrader" ] && ensure_node 2>/dev/null; then
+        SFK_PROJECT_ROOT="$PROJECT_ROOT" SFK_KIT_DIR="${PROJECT_ROOT}/.sfk/kit" \
+          node "$latest_upgrader" --apply
+      fi
+    fi
     ;;
   sync)
     exec bash "${PROJECT_ROOT}/.sfk/sync.sh" "$@"
@@ -71,6 +89,14 @@ case "$cmd" in
     fi
     hooks_path=$(git -C "$PROJECT_ROOT" config --get core.hooksPath 2>/dev/null || echo "未設定")
     echo "git hooks:    ${hooks_path}"
+    if [ -f "${KIT_DIR}/scripts/upgrade-templates.mjs" ] && command -v node >/dev/null 2>&1; then
+      pending=$(SFK_PROJECT_ROOT="$PROJECT_ROOT" SFK_KIT_DIR="$KIT_DIR" node "${KIT_DIR}/scripts/upgrade-templates.mjs" --check --brief 2>/dev/null || true)
+      if [ -n "$pending" ]; then
+        echo "テンプレート: 更新あり（${pending}）→ ./.sfk/sfk update で反映"
+      else
+        echo "テンプレート: 最新"
+      fi
+    fi
     ;;
   doctor)
     echo "=== sfk doctor ==="
@@ -105,6 +131,9 @@ case "$cmd" in
     check_file ".sfk/sync.sh" "自動同期ブートストラップ"
     check_file ".sfk/run-hook.sh" "フックディスパッチャ"
     check_file ".sfk/kit/VERSION" "キット未展開（./.sfk/sfk update を実行）"
+    check_file ".sfk/.githooks/commit-msg" "自動同期 Git commit-msg フック"
+    check_file ".sfk/.githooks/pre-commit" "自動同期 Git pre-commit フック"
+    check_file ".sfk/.githooks/post-checkout" "自動同期 Git Worktree 展開フック"
     check_file ".claude/settings.json" "Claude Code フック"
     check_file ".claude/CLAUDE.md" "共通プロセス正本（./.sfk/sfk update で生成）"
     check_file ".agents/hooks.json" "Antigravity フック"
@@ -113,16 +142,13 @@ case "$cmd" in
     check_file ".vscode/tasks.json" "VSCode folderOpen 自動同期"
     check_file "orca.yaml" "Orca Worktree 自動同期"
     check_file ".worktreeinclude" "Claude Code Worktree 引き継ぎ"
-    check_file ".githooks/commit-msg" "Git commit-msg フック"
-    check_file ".githooks/pre-commit" "Git pre-commit フック"
-    check_file ".githooks/post-checkout" "Git Worktree 自動展開フック"
 
     if [ -f "${PROJECT_ROOT}/.claude/settings.json" ] && command -v jq >/dev/null 2>&1; then
       if jq -e '((.sandbox.filesystem.denyWrite // []) | length) > 0' "${PROJECT_ROOT}/.claude/settings.json" >/dev/null 2>&1; then
         echo "  [OK]   .claude/settings.json の sfk 管理ファイル書き込み禁止（sandbox.filesystem.denyWrite）"
         ok=$((ok + 1))
       else
-        echo "  [WARN] .claude/settings.json に sandbox.filesystem.denyWrite がありません（.sfk/kit/templates/claude/settings.json の sandbox.filesystem / permissions.deny をマージしてください）"
+        echo "  [WARN] .claude/settings.json に sandbox.filesystem.denyWrite がありません（./.sfk/sfk update で自動マージできます）"
         warn=$((warn + 1))
       fi
     fi
@@ -138,12 +164,23 @@ case "$cmd" in
     fi
 
     hooks_path=$(git -C "$PROJECT_ROOT" config --get core.hooksPath 2>/dev/null || true)
-    if [ "$hooks_path" = ".githooks" ]; then
-      echo "  [OK]   git core.hooksPath = .githooks"
+    if [ "$hooks_path" = ".sfk/.githooks" ] || [ "$hooks_path" = ".githooks" ]; then
+      echo "  [OK]   git core.hooksPath = ${hooks_path}"
       ok=$((ok + 1))
     else
-      echo "  [WARN] git core.hooksPath = ${hooks_path:-未設定}（git config core.hooksPath .githooks を実行してください）"
+      echo "  [WARN] git core.hooksPath = ${hooks_path:-未設定}（./.sfk/sfk update で自動設定できます）"
       warn=$((warn + 1))
+    fi
+
+    if [ -f "${KIT_DIR}/scripts/upgrade-templates.mjs" ] && command -v node >/dev/null 2>&1; then
+      pending=$(SFK_PROJECT_ROOT="$PROJECT_ROOT" SFK_KIT_DIR="$KIT_DIR" node "${KIT_DIR}/scripts/upgrade-templates.mjs" --check --brief 2>/dev/null || true)
+      if [ -n "$pending" ]; then
+        echo "  [WARN] 未反映のシム/設定テンプレートがあります（${pending}）→ ./.sfk/sfk update を実行してください"
+        warn=$((warn + 1))
+      else
+        echo "  [OK]   シム/設定テンプレートは最新です"
+        ok=$((ok + 1))
+      fi
     fi
 
     echo "--- 結果: OK ${ok} / WARN・NG ${warn} ---"
@@ -179,9 +216,9 @@ sfk（software-factory-kit）補助 CLI
 使い方: ./.sfk/sfk <コマンド> [引数...]
 
 同期・管理:
-  update | fetch       TTL を無視して最新の sfk を手動フェッチ＆展開
-  sync                 TTL 判定付きで同期・展開
-  status               適用中の版・取得元・同期ファイル数・git hooks 状態を表示
+  update | fetch       最新の sfk を取得・展開し、シムと設定テンプレートを非破壊自動マージ（--kit-only でハーネス本体のみ）
+  sync                 TTL 判定付きでハーネス本体を同期・展開
+  status               適用中の版・取得元・同期ファイル数・テンプレート更新有無を表示
   doctor               依存ツール・設定ファイル・フックの健全性を診断
   version              適用中の sfk バージョンを表示
 

@@ -58,6 +58,9 @@ describe('init / sync / sfk CLI / Worktree / Git hooks E2E', () => {
       '.sfk/run-hook.sh',
       '.sfk/sfk',
       '.sfk/kit/VERSION',
+      '.sfk/.githooks/commit-msg',
+      '.sfk/.githooks/pre-commit',
+      '.sfk/.githooks/post-checkout',
       '.claude/settings.json',
       '.claude/CLAUDE.md',
       '.claude/agents/spec-writer.md',
@@ -72,9 +75,6 @@ describe('init / sync / sfk CLI / Worktree / Git hooks E2E', () => {
       '.vscode/tasks.json',
       'orca.yaml',
       '.worktreeinclude',
-      '.githooks/commit-msg',
-      '.githooks/pre-commit',
-      '.githooks/post-checkout',
     ]) {
       assert.equal(fs.existsSync(path.join(repo, rel)), true, `${rel} が存在すること`)
     }
@@ -100,13 +100,14 @@ describe('init / sync / sfk CLI / Worktree / Git hooks E2E', () => {
     assert.equal(ver, fs.readFileSync(path.join(KIT_ROOT, 'VERSION'), 'utf8').trim())
 
     const sfkStatus = execFileSync(path.join(repo, '.sfk/sfk'), ['status'], { cwd: repo, env: cleanEnv(), encoding: 'utf8' })
-    assert.match(sfkStatus, /git hooks:\s+\.githooks/)
+    assert.match(sfkStatus, /git hooks:\s+\.sfk\/\.githooks/)
 
     const doctor = execFileSync(path.join(repo, '.sfk/sfk'), ['doctor'], { cwd: repo, env: cleanEnv(), encoding: 'utf8' })
     assert.match(doctor, /\[OK\]\s+orca\.yaml/)
     assert.match(doctor, /\[OK\]\s+\.worktreeinclude/)
-    assert.match(doctor, /\[OK\]\s+\.githooks\/post-checkout/)
+    assert.match(doctor, /\[OK\]\s+\.sfk\/\.githooks\/post-checkout/)
     assert.match(doctor, /\[OK\]\s+\.vscode\/tasks\.json/)
+    assert.match(doctor, /\[OK\]\s+シム\/設定テンプレートは最新です/)
   })
 
   it('キット側のファイル削除時にマニフェスト管理で旧ファイルだけを掃除し、PJ 固有ファイルを保護する', () => {

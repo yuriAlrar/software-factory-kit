@@ -10,6 +10,8 @@
 | `ref` | `string` | `"main"` | 同期対象のブランチ名・タグ名（例: `"main"`, `"v1.0.0"`）またはコミット SHA |
 | `feedbackRepo` | `string` | `"yuriAlrar/software-factory-kit"` | `harness-issues` スキルがセルフフィードバックを登録する GitHub リポジトリ |
 | `autoSync` | `boolean` | `true` | `false` にするとイベント起動時の自動同期を停止（`./.sfk/sfk update` で手動同期は可能） |
+| `autoUpgradeTemplates` | `boolean` | `false` | `false`（既定）: 自動同期時は Git 管理テンプレートの更新を検知して通知のみ（`./.sfk/sfk update` で反映）。`true`: 自動同期時に非破壊マージまで即適用 |
+| `desktopNotify` | `boolean` | `false` | `true` にすると VSCode / Orca の同期時にテンプレート更新があった場合、OS デスクトップ通知（macOS `osascript` / Linux `notify-send`）も送出 |
 | `syncIntervalSeconds` | `number` | `3600` | リモート確認のキャッシュ TTL（秒）。TTL 内はネットワーク接続せずローカルキャッシュを使用 |
 
 ## `project`

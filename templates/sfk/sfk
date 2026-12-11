@@ -1,5 +1,5 @@
 #!/bin/bash
-# sfk ローカル補助 CLI シム（導入先プロジェクトにコミット）
+# sfk ローカル補助 CLI 極小スタブ（導入先プロジェクトにコミット）
 # 実体（.sfk/kit/bin/sfk）へ委譲する。未展開時は自動同期する。
 set -eu
 
@@ -7,26 +7,19 @@ SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd -P)
 PROJECT_ROOT=$(cd "$SCRIPT_DIR/.." && pwd -P)
 export SFK_PROJECT_ROOT="$PROJECT_ROOT"
 
-cmd="${1:-help}"
-
-# update / fetch / sync は未展開でも直接動くようにする
-case "$cmd" in
-  update|fetch)
-    shift
-    exec bash "${SCRIPT_DIR}/sync.sh" --force "$@"
-    ;;
-  sync)
-    shift
-    exec bash "${SCRIPT_DIR}/sync.sh" "$@"
-    ;;
-esac
-
 KIT_BIN="${SCRIPT_DIR}/kit/bin/sfk"
-if [ ! -x "$KIT_BIN" ]; then
-  bash "${SCRIPT_DIR}/sync.sh" --quiet || true
+if [ ! -x "$KIT_BIN" ] && [ -f "${SCRIPT_DIR}/sync.sh" ]; then
+  bash "${SCRIPT_DIR}/sync.sh" --force --quiet || true
 fi
 
 if [ ! -x "$KIT_BIN" ]; then
+  if [ "${1:-}" = "update" ] || [ "${1:-}" = "fetch" ]; then
+    shift
+    exec bash "${SCRIPT_DIR}/sync.sh" --force "$@"
+  elif [ "${1:-}" = "sync" ]; then
+    shift
+    exec bash "${SCRIPT_DIR}/sync.sh" "$@"
+  fi
   echo "[sfk] キットが未展開です。ネットワーク接続を確認して ./.sfk/sfk update を実行してください。" >&2
   exit 1
 fi

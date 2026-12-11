@@ -5,6 +5,7 @@
     "deny": [
       "write_file(**/.sfk/kit/**)",
       "write_file(**/.sfk/.cache/**)",
+      "write_file(**/.sfk/.githooks/**)",
       "write_file(**/.sfk/sync.sh)",
       "write_file(**/.sfk/run-hook.sh)",
       "write_file(**/.sfk/sfk)",

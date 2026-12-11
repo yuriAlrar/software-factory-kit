@@ -5,6 +5,7 @@
       "denyWrite": [
         ".sfk/kit",
         ".sfk/.cache",
+        ".sfk/.githooks",
         ".sfk/sync.sh",
         ".sfk/run-hook.sh",
         ".sfk/sfk",
@@ -40,6 +41,8 @@
       "Write(.sfk/kit/**)",
       "Edit(.sfk/.cache/**)",
       "Write(.sfk/.cache/**)",
+      "Edit(.sfk/.githooks/**)",
+      "Write(.sfk/.githooks/**)",
       "Edit(.sfk/sync.sh)",
       "Write(.sfk/sync.sh)",
       "Edit(.sfk/run-hook.sh)",

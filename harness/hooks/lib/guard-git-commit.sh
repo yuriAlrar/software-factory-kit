@@ -24,8 +24,8 @@ if printf '%s' "$command" | grep -Eq 'core\.hooksPath'; then
 fi
 
 hooks_path=$(git config --get core.hooksPath 2>/dev/null || true)
-if [ "$hooks_path" != ".githooks" ]; then
-  printf '%s' "git の core.hooksPath が .githooks になっていないため、コミットの決まりを確かめられません（今: ${hooks_path:-未設定}）。.sfk/sfk sync または git config core.hooksPath .githooks を実行してからコミットし直す。"
+if [ "$hooks_path" != ".sfk/.githooks" ] && [ "$hooks_path" != ".githooks" ]; then
+  printf '%s' "git の core.hooksPath が .sfk/.githooks（または .githooks）になっていないため、コミットの決まりを確かめられません（今: ${hooks_path:-未設定}）。./.sfk/sfk update または git config core.hooksPath .sfk/.githooks を実行してからコミットし直す。"
   exit 1
 fi
 

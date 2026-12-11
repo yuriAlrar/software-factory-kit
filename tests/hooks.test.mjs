@@ -59,6 +59,7 @@ describe('Claude Code フック契約', () => {
       extraEnv: { SFK_SYNC_NOTICE: '[sfk] 更新しました' },
     })
     const json = JSON.parse(out)
+    assert.equal(json.systemMessage, '[sfk] 更新しました')
     assert.equal(json.hookSpecificOutput.hookEventName, 'SessionStart')
     assert.match(json.hookSpecificOutput.additionalContext, /\[sfk\] 更新しました/)
     assert.match(json.hookSpecificOutput.additionalContext, /issue のブランチではない/)
@@ -201,7 +202,9 @@ describe('Antigravity (AGY) フック契約', () => {
     })
     const json = JSON.parse(out)
     assert.equal(Array.isArray(json.injectSteps), true)
-    assert.match(json.injectSteps[0].systemMessage.systemMessage, /\[sfk\] 初回展開/)
+    assert.equal(json.injectSteps.length, 2)
+    assert.equal(json.injectSteps[0].systemMessage.metadata.user_markdown, '[sfk] 初回展開')
+    assert.match(json.injectSteps[1].systemMessage.systemMessage, /issue のブランチではない/)
   })
 
   it('pre-command が allow / deny を protojson 形式で返す', () => {

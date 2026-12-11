@@ -38,17 +38,17 @@ curl -fsSL https://raw.githubusercontent.com/yuriAlrar/software-factory-kit/main
 | **Antigravity (AGY)** | `.agents/hooks.json`（`SessionStart`） | セッション開始時に自動同期＆issue 本文を注入 |
 | **手動** | `./.sfk/sfk update` | TTL を無視して今すぐ最新をフェッチ＆再展開 |
 
-## 導入済み PJ のアップグレード
+## 自動同期とアップグレード（コマンドは `./.sfk/sfk update` 1 本）
 
-キット本体（`.sfk/kit/`）とエージェント定義は自動同期で最新化されますが、**Git 管理のシム（`.claude/settings.json`・`.agents/hooks.json`・`.githooks/*`・`orca.yaml`・`.worktreeinclude`・`.vscode/tasks.json` 等）は自動更新しません**。`sfk` 側でシムやテンプレートが増えたときは、導入済み PJ のルートで初期化スクリプトを再実行します（非破壊。既存ファイルは維持され、不足ファイルの追加と `.sfk/{sync.sh,run-hook.sh,sfk}` の更新のみ行われます）。
+- **日常の更新（自動同期）**: ハーネス本体（`.sfk/kit/`・エージェント定義・ルール・シム実体）に加え、**Git フック本体（`.sfk/.githooks/`）や `.worktreeinclude` も `.gitignore` 側で自動同期**されます。新フックやルール改修は作業ツリーの `git status` を汚さず全 PJ へ自動反映されます。
+- **Git 管理テンプレート（`.claude/settings.json` 等）に変更があるとき**:
+  - 自動同期時に差分を自動検知し、**Claude Code（画面通知 `systemMessage`）・Antigravity（チャット内 `user_markdown`）・VSCode / Orca（タスク / Setup ログ。`kit.desktopNotify: true` で OS 通知も可）** でアナウンスします。
+  - 開発者は **いつでも `./.sfk/sfk update` 1 コマンドを実行するだけ** で、キット最新化・不足ファイル補完・`.claude/settings.json` 等の **非破壊自動マージ**（PJ 固有設定を保持したまま不足キーだけ追記）まで完了します。
 
 ```bash
-./.sfk/sfk update            # まずキット本体を最新化
-bash .sfk/kit/sync/init.sh   # 不足しているシム・テンプレートを補完
-./.sfk/sfk doctor            # 不足・未マージを [WARN] で検出
+./.sfk/sfk update   # ハーネス最新化 ＋ シム・設定テンプレートの非破壊自動マージ
+./.sfk/sfk doctor   # 健全性確認
 ```
-
-既存ファイルは上書きされないため、**中身が変わったテンプレートは `doctor` の `[WARN]` を見て手動マージ**します（例: `.claude/settings.json` の `sandbox.filesystem.denyWrite` / `permissions.deny`）。マージ元は `.sfk/kit/templates/` にあります。
 
 ## sfk 管理ファイルの保護（AI の書き込み禁止）
 

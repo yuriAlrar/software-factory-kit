@@ -9,6 +9,7 @@ STAMP="${3:?stamp is required}"
 
 KIT_DEST="${TARGET_DIR}/.sfk/kit"
 KIT_TMP="${TARGET_DIR}/.sfk/.kit.tmp.$$"
+GITHOOKS_DEST="${TARGET_DIR}/.sfk/.githooks"
 MANIFEST="${TARGET_DIR}/.sfk/.manifest"
 MANIFEST_NEW="${TARGET_DIR}/.sfk/.manifest.new.$$"
 LAST_DEPLOY="${TARGET_DIR}/.sfk/.last-deploy"
@@ -40,9 +41,11 @@ mv "$KIT_TMP" "$KIT_DEST"
 deploy_file() {
   local src="$1"
   local rel="$2"
+  local mode="${3:-}"
   local dst="${TARGET_DIR}/${rel}"
   mkdir -p "$(dirname "$dst")"
   cp "$src" "$dst"
+  [ -n "$mode" ] && chmod "$mode" "$dst"
   printf '%s\n' "$rel" >> "$MANIFEST_NEW"
 }
 
@@ -70,15 +73,36 @@ if [ -d "${KIT_DEST}/harness/skills" ]; then
   done < <(find "${KIT_DEST}/harness/skills" -type f | sort)
 fi
 
-# 3. 旧マニフェストに存在し新マニフェストから消えたファイルだけを安全に掃除（PJ固有ファイルには触れない）
+# 3. 自動同期 Git フック（.sfk/.githooks/）を最新テンプレートから展開
+#    これにより新フック（post-checkout 等）の追加も自動同期だけで全 PJ に反映される
+if [ -d "${KIT_DEST}/templates/githooks" ]; then
+  mkdir -p "$GITHOOKS_DEST"
+  while IFS= read -r hook_file; do
+    [ -f "$hook_file" ] || continue
+    base=$(basename "$hook_file")
+    deploy_file "$hook_file" ".sfk/.githooks/${base}" "+x"
+  done < <(find "${KIT_DEST}/templates/githooks" -maxdepth 1 -type f | sort)
+fi
+
+# 4. .worktreeinclude が Git 追跡されていない場合は自動同期で配置（追跡済みなら PJ 側を尊重）
+if [ -f "${KIT_DEST}/templates/claude/worktreeinclude" ]; then
+  is_tracked=0
+  if command -v git >/dev/null 2>&1 && git -C "$TARGET_DIR" ls-files --error-unmatch ".worktreeinclude" >/dev/null 2>&1; then
+    is_tracked=1
+  fi
+  if [ "$is_tracked" -eq 0 ]; then
+    deploy_file "${KIT_DEST}/templates/claude/worktreeinclude" ".worktreeinclude"
+  fi
+fi
+
+# 5. 旧マニフェストに存在し新マニフェストから消えたファイルだけを安全に掃除（PJ固有ファイルには触れない）
 if [ -f "$MANIFEST" ]; then
   while IFS= read -r old_rel; do
     [ -z "$old_rel" ] && continue
     if ! grep -Fxq "$old_rel" "$MANIFEST_NEW"; then
       rm -f "${TARGET_DIR}/${old_rel}"
-      # 空になった親ディレクトリがあれば削除（ルート直下の .claude / .agents 自体は残す）
       parent=$(dirname "${TARGET_DIR}/${old_rel}")
-      while [ "$parent" != "${TARGET_DIR}" ] && [ "$parent" != "${TARGET_DIR}/.claude" ] && [ "$parent" != "${TARGET_DIR}/.claude/skills" ] && [ "$parent" != "${TARGET_DIR}/.agents" ] && [ "$parent" != "/" ]; do
+      while [ "$parent" != "${TARGET_DIR}" ] && [ "$parent" != "${TARGET_DIR}/.claude" ] && [ "$parent" != "${TARGET_DIR}/.claude/skills" ] && [ "$parent" != "${TARGET_DIR}/.agents" ] && [ "$parent" != "${TARGET_DIR}/.sfk" ] && [ "$parent" != "/" ]; do
         rmdir "$parent" 2>/dev/null || break
         parent=$(dirname "$parent")
       done
@@ -88,7 +112,7 @@ fi
 
 mv "$MANIFEST_NEW" "$MANIFEST"
 
-# 4. 適用済みバージョン情報を記録
+# 6. 適用済みバージョン情報を記録
 kit_version="unknown"
 [ -f "${KIT_DEST}/VERSION" ] && kit_version=$(tr -d '[:space:]' < "${KIT_DEST}/VERSION")
 now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
@@ -98,10 +122,10 @@ now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   printf 'deployed_at=%s\n' "$now"
 } > "$LAST_DEPLOY"
 
-# 5. .githooks が存在し core.hooksPath が未設定なら自動有効化（サンドボックス等で失敗しても続行）
-if [ -d "${TARGET_DIR}/.githooks" ] && command -v git >/dev/null 2>&1; then
+# 7. core.hooksPath が未設定なら自動同期の .sfk/.githooks を自動有効化（既存 .githooks 設定は維持）
+if [ -d "$GITHOOKS_DEST" ] && command -v git >/dev/null 2>&1; then
   current_hooks=$(git -C "$TARGET_DIR" config --get core.hooksPath 2>/dev/null || true)
   if [ -z "$current_hooks" ]; then
-    git -C "$TARGET_DIR" config core.hooksPath .githooks 2>/dev/null || true
+    git -C "$TARGET_DIR" config core.hooksPath .sfk/.githooks 2>/dev/null || true
   fi
 fi

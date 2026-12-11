@@ -62,17 +62,21 @@ curl -fsSL https://raw.githubusercontent.com/yuriAlrar/software-factory-kit/main
 
 ---
 
-## 3. 導入済み PJ のアップグレード（管理者が随時実施）
+## 3. 導入済み PJ のアップグレード
 
-自動同期が最新化するのは `.gitignore` 対象のハーネス本体だけです。`sfk` 側で Git 管理のシム・テンプレートが増えた・変わったときは、PJ のルートで次を実行します（非破壊）。
+普段のハーネス・フック実体（`.sfk/.githooks/` 含む）・エージェント定義の更新は**完全自動**です。
+`.claude/settings.json` などの Git 管理テンプレート側に新しい設定（例: `sandbox.filesystem.denyWrite` の追加など）が入った場合は、各ツールの起動時に自動で通知が出ます：
+
+- **Claude Code**: セッション開始時に `systemMessage` で画面通知
+- **Antigravity (AGY)**: セッション開始時にチャット内マークダウン（`user_markdown`）で通知
+- **VSCode / Orca**: `folderOpen` タスク / Setup ログに出力（`.sfk/config.json` で `kit.desktopNotify: true` にすると OS デスクトップ通知も発火）
+
+通知が出たら、プロジェクトルートで **`./.sfk/sfk update`** を実行して変更をコミットするだけです（`init.sh` の再実行や手動マージは不要です）。
 
 ```bash
-./.sfk/sfk update            # キット本体を最新化
-bash .sfk/kit/sync/init.sh   # 不足しているシム・テンプレートを補完
-./.sfk/sfk doctor            # 不足・未マージを [WARN] で検出
+./.sfk/sfk update   # 最新キット取得 ＋ 不足ファイル補完 ＋ JSON 非破壊自動マージ
+git diff            # 差分を確認してコミット
 ```
-
-既存ファイルは維持されるため、中身が変わったテンプレートは `doctor` の `[WARN]` を見て `.sfk/kit/templates/` から手動マージし、差分をコミットします。
 
 ### sfk 管理ファイルへの書き込み禁止（AI 向けガード）
 

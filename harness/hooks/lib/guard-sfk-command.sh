@@ -20,7 +20,7 @@ if sfk_config_has '.policy.protectedPaths'; then
   [ -z "$protected" ] && exit 0
 fi
 
-PROTECTED_RE='(\.sfk/(kit|\.cache|sync\.sh|run-hook\.sh|sfk|\.manifest|\.last-deploy)|\.claude/(CLAUDE\.md|settings\.json|settings\.local\.json|agents|skills/harness-issues)|\.agents/|\.githooks|\.worktreeinclude|orca\.yaml|\.vscode/tasks\.json|\.github/workflows/sfk-policy\.yml)'
+PROTECTED_RE='(\.sfk/(kit|\.cache|\.githooks|sync\.sh|run-hook\.sh|sfk|\.manifest|\.last-deploy)|\.claude/(CLAUDE\.md|settings\.json|settings\.local\.json|agents|skills/harness-issues)|\.agents/|\.githooks|\.worktreeinclude|orca\.yaml|\.vscode/tasks\.json|\.github/workflows/sfk-policy\.yml)'
 
 # 保護対象パスへの言及が無ければ高速パスで即許可
 printf '%s' "$command" | grep -Eq "$PROTECTED_RE" || exit 0

@@ -82,6 +82,7 @@ sfk_default_protected_paths() {
   cat <<'EOF'
 .sfk/kit/
 .sfk/.cache/
+.sfk/.githooks/
 .sfk/sync.sh
 .sfk/run-hook.sh
 .sfk/sfk
