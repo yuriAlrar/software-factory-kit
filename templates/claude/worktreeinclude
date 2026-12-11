@@ -1,0 +1,8 @@
+# Claude Code の worktree 作成時に親リポジトリから自動コピーする .gitignore 対象ファイル（sfk）
+.sfk/kit/
+.sfk/.manifest
+.sfk/.last-deploy
+.claude/CLAUDE.md
+.claude/agents/
+.claude/skills/harness-issues/
+.agents/rules/sfk-process.md

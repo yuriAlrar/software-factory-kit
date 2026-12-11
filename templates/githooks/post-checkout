@@ -1,0 +1,41 @@
+#!/bin/bash
+# git post-checkout フックシム（新規 worktree 作成時に sfk ハーネスを自動展開・引き継ぎ）
+# 通常の git switch / git checkout（$1 がゼロハッシュでない場合）は即終了する。
+set -u
+
+PREV_HEAD="${1:-}"
+printf '%s' "$PREV_HEAD" | grep -Eq '^0+$' || exit 0
+
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE 2>/dev/null || true
+
+ROOT=$(git rev-parse --show-toplevel 2>/dev/null || pwd -P)
+export SFK_PROJECT_ROOT="$ROOT"
+
+# 1. まず通常の自動同期（グローバルキャッシュがあれば ~50ms で展開）
+if [ -f "${ROOT}/.sfk/sync.sh" ]; then
+  bash "${ROOT}/.sfk/sync.sh" --quiet </dev/null 2>/dev/null || true
+fi
+
+# 2. 完全オフライン＆キャッシュ空で未展開なら、親リポジトリの .sfk/kit から引き継ぐ
+if [ ! -f "${ROOT}/.sfk/kit/VERSION" ]; then
+  common_dir=$(git rev-parse --git-common-dir 2>/dev/null || true)
+  if [ -n "$common_dir" ]; then
+    case "$common_dir" in
+      /*) ;;
+      *) common_dir=$(cd "$ROOT/$common_dir" 2>/dev/null && pwd -P || true) ;;
+    esac
+    main_root=$(dirname "$common_dir")
+    if [ -n "$main_root" ] && [ "$main_root" != "$ROOT" ] && [ -f "${main_root}/.sfk/kit/sync/deploy.sh" ]; then
+      stamp="worktree-inherited"
+      [ -f "${main_root}/.sfk/.last-deploy" ] && stamp=$(head -1 "${main_root}/.sfk/.last-deploy" 2>/dev/null || echo "worktree-inherited")
+      bash "${main_root}/.sfk/kit/sync/deploy.sh" "${main_root}/.sfk/kit" "$ROOT" "$stamp" </dev/null 2>/dev/null || true
+    fi
+  fi
+fi
+
+# 3. キット側の post-checkout 拡張フックがあれば委譲
+if [ -x "${ROOT}/.sfk/run-hook.sh" ] && [ -f "${ROOT}/.sfk/kit/harness/hooks/dispatch.sh" ]; then
+  exec bash "${ROOT}/.sfk/run-hook.sh" git post-checkout "$@"
+fi
+
+exit 0

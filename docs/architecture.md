@@ -22,12 +22,16 @@
    - 配置したファイルはすべて `.sfk/.manifest` に記録します。`sfk` 側から削除されたファイルだけを次回同期時に安全掃除し、PJ 固有ファイルには一切触れません。
    - `.githooks/` があり `git config core.hooksPath` が未設定であれば自動で `.githooks` を有効化します。
 
-## 3. シム（ディスパッチャ）方式フック
+## 3. シム（ディスパッチャ）方式フックと Worktree 自動引き継ぎ
 
-導入先 PJ の `.claude/settings.json`、`.agents/hooks.json`、`.githooks/{commit-msg,pre-commit}` は、すべて `.sfk/run-hook.sh <tool> <event>` を呼ぶ薄いシムに統一しています。
+導入先 PJ の `.claude/settings.json`、`.agents/hooks.json`、`.githooks/{commit-msg,pre-commit,post-checkout}` は、すべて `.sfk/run-hook.sh <tool> <event>` を呼ぶ薄いシムに統一しています。
 
 - 判定ロジックは `harness/hooks/lib/` に 1 本化し、`claude/`・`agy/` は JSON 入出力フォーマットの変換アダプタのみを持ちます（二重管理の解消）。
 - `sfk` 側で新しいガードやチェックを追加しても、各 PJ の設定ファイルを変更せずに全 PJ へ反映されます。
+- **Worktree 作成時の自動展開・引き継ぎ（3 重の保護）**:
+  1. **`.githooks/post-checkout`（全ツール共通）**: `git worktree add` 直後（`$1` がゼロハッシュ）のみ `.sfk/sync.sh` を自動実行し、完全オフラインかつキャッシュ空のときは親リポジトリの `.sfk/kit/` から引き継ぎます（通常の `git switch` / `git checkout` では即終了）。
+  2. **`.worktreeinclude`（Claude Code 専用）**: Claude Code が worktree を切る際に、`.gitignore` されたハーネス一式を親リポから自動コピーします。
+  3. **`orca.yaml`（Orca 専用）**: `scripts.setup` + `wait-for-setup` によりエージェント起動前に展開完了を保証します。
 
 ## 4. 外部依存ゼロ設計
 

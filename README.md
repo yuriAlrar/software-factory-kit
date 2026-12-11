@@ -31,9 +31,10 @@ curl -fsSL https://raw.githubusercontent.com/yuriAlrar/software-factory-kit/main
 
 | ツール | 発火トリガー | 動作 |
 | --- | --- | --- |
+| **Git Worktree（共通）** | `.githooks/post-checkout` | `git worktree add` 直後に自動展開（オフライン時は親リポから引き継ぎ） |
 | **Orca** | `orca.yaml`（`scripts.setup` + `wait-for-setup`） | 新規 Worktree 作成時、**エージェント起動前**に自動展開 |
 | **VSCode** | `.vscode/tasks.json`（`runOn: folderOpen`） | フォルダを開いたときに自動同期 |
-| **Claude Code** | `.claude/settings.json`（`SessionStart`） | セッション開始時に自動同期＆issue 本文を注入 |
+| **Claude Code** | `.claude/settings.json`（`SessionStart`）+ `.worktreeinclude` | セッション開始時に自動同期＆issue 本文を注入。Worktree 作成時は親リポからも引き継ぎ |
 | **Antigravity (AGY)** | `.agents/hooks.json`（`SessionStart`） | セッション開始時に自動同期＆issue 本文を注入 |
 | **手動** | `./.sfk/sfk update` | TTL を無視して今すぐ最新をフェッチ＆再展開 |
 

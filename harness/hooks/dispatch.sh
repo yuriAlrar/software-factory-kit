@@ -19,6 +19,7 @@ case "$TOOL:$EVENT" in
   agy:pre-write)        exec bash "$SCRIPT_DIR/agy/pre-write.sh" "$@" ;;
   git:commit-msg)       exec bash "$SCRIPT_DIR/git/commit-msg.sh" "$@" ;;
   git:pre-commit)       exec bash "$SCRIPT_DIR/git/pre-commit.sh" "$@" ;;
+  git:post-checkout)    exec bash "$SCRIPT_DIR/git/post-checkout.sh" "$@" ;;
   *)
     # 未知のイベントはフェイルオープン
     exit 0

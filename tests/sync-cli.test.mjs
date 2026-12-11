@@ -71,8 +71,10 @@ describe('init / sync / sfk CLI / Worktree / Git hooks E2E', () => {
       '.agents/rules/sfk-process.md',
       '.vscode/tasks.json',
       'orca.yaml',
+      '.worktreeinclude',
       '.githooks/commit-msg',
       '.githooks/pre-commit',
+      '.githooks/post-checkout',
     ]) {
       assert.equal(fs.existsSync(path.join(repo, rel)), true, `${rel} が存在すること`)
     }
@@ -102,6 +104,8 @@ describe('init / sync / sfk CLI / Worktree / Git hooks E2E', () => {
 
     const doctor = execFileSync(path.join(repo, '.sfk/sfk'), ['doctor'], { cwd: repo, env: cleanEnv(), encoding: 'utf8' })
     assert.match(doctor, /\[OK\]\s+orca\.yaml/)
+    assert.match(doctor, /\[OK\]\s+\.worktreeinclude/)
+    assert.match(doctor, /\[OK\]\s+\.githooks\/post-checkout/)
     assert.match(doctor, /\[OK\]\s+\.vscode\/tasks\.json/)
   })
 
@@ -158,19 +162,36 @@ describe('init / sync / sfk CLI / Worktree / Git hooks E2E', () => {
     // No-Issue 付きなら通ること
     execFileSync('git', ['commit', '-m', '初回設定\n\nNo-Issue: sfk 導入'], { cwd: repo, env: cleanEnv(), stdio: 'pipe' })
 
-    // Orca のように新規 worktree を作成（.gitignore された .sfk/kit や .claude/agents は空）
+    // git worktree add だけで .githooks/post-checkout が自動発火し、手動 sync 無しでハーネスが展開されること
     const wtDir = path.join(makeTempDir('sfk-wt-parent-'), 'wt-task1')
-    execFileSync('git', ['worktree', 'add', '-b', 'feature/issue1', wtDir], { cwd: repo, env: cleanEnv(), stdio: 'pipe' })
-    assert.equal(fs.existsSync(path.join(wtDir, '.claude/CLAUDE.md')), false)
-
-    // orca.yaml の scripts.setup と同様に .sfk/sync.sh を実行
-    execFileSync('bash', [path.join(wtDir, '.sfk/sync.sh')], {
-      cwd: wtDir,
+    execFileSync('git', ['worktree', 'add', '-b', 'feature/issue1', wtDir], {
+      cwd: repo,
       env: cleanEnv({ SFK_LOCAL_SOURCE: KIT_ROOT }),
       stdio: 'pipe',
     })
-    assert.equal(fs.existsSync(path.join(wtDir, '.claude/CLAUDE.md')), true)
-    assert.equal(fs.existsSync(path.join(wtDir, '.agents/rules/sfk-process.md')), true)
+    assert.equal(fs.existsSync(path.join(wtDir, '.sfk/kit/VERSION')), true, 'post-checkout により .sfk/kit が自動展開されること')
+    assert.equal(fs.existsSync(path.join(wtDir, '.claude/CLAUDE.md')), true, 'post-checkout により .claude/CLAUDE.md が自動展開されること')
+    assert.equal(fs.existsSync(path.join(wtDir, '.claude/agents/implementer.md')), true, 'post-checkout によりエージェント定義が自動展開されること')
+    assert.equal(fs.existsSync(path.join(wtDir, '.agents/rules/sfk-process.md')), true, 'post-checkout により AGY ルールが自動展開されること')
+
+    // 完全オフラインかつキャッシュ空でも、git worktree add だけで親リポの .sfk/kit から自動引き継ぎされること
+    const emptyCache = makeTempDir('sfk-wt-empty-cache-')
+    const wtOfflineDir = path.join(makeTempDir('sfk-wt-offline-parent-'), 'wt-offline')
+    execFileSync('git', ['worktree', 'add', '-b', 'feature/issue2', wtOfflineDir], {
+      cwd: repo,
+      env: cleanEnv({ SFK_OFFLINE: '1', SFK_CACHE_DIR: emptyCache }),
+      stdio: 'pipe',
+    })
+    assert.equal(fs.existsSync(path.join(wtOfflineDir, '.sfk/kit/VERSION')), true, 'オフライン時でも親リポから .sfk/kit を引き継ぐこと')
+    assert.equal(fs.existsSync(path.join(wtOfflineDir, '.claude/CLAUDE.md')), true, 'オフライン時でも親リポから .claude/CLAUDE.md を引き継ぐこと')
+    assert.equal(fs.existsSync(path.join(wtOfflineDir, '.agents/rules/sfk-process.md')), true, 'オフライン時でも親リポから AGY ルールを引き継ぐこと')
+
+    // 通常のブランチ切り替えでは post-checkout がゼロハッシュでないため即終了し問題なく切り替わること
+    execFileSync('git', ['switch', '-c', 'feature/issue3'], {
+      cwd: wtOfflineDir,
+      env: cleanEnv({ SFK_OFFLINE: '1', SFK_CACHE_DIR: emptyCache }),
+      stdio: 'pipe',
+    })
   })
 
   it('オフラインかつキャッシュ無しでも sync.sh と AGY run-hook.sh がフェイルオープンする', () => {

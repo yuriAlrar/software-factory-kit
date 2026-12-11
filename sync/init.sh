@@ -89,12 +89,14 @@ copy_if_missing() {
 
 # 3. 各ツール（Claude / AGY / VSCode / Orca / Git / GitHub / Docs）のシム・雛形を非破壊配置
 copy_if_missing "${TPL}/claude/settings.json" ".claude/settings.json"
+copy_if_missing "${TPL}/claude/worktreeinclude" ".worktreeinclude"
 copy_if_missing "${TPL}/agents/hooks.json" ".agents/hooks.json"
 copy_if_missing "${TPL}/agents/skills.json" ".agents/skills.json"
 copy_if_missing "${TPL}/vscode/tasks.json" ".vscode/tasks.json"
 copy_if_missing "${TPL}/orca/orca.yaml" "orca.yaml"
 copy_if_missing "${TPL}/githooks/commit-msg" ".githooks/commit-msg" "+x"
 copy_if_missing "${TPL}/githooks/pre-commit" ".githooks/pre-commit" "+x"
+copy_if_missing "${TPL}/githooks/post-checkout" ".githooks/post-checkout" "+x"
 copy_if_missing "${TPL}/github/ISSUE_TEMPLATE/feature.yml" ".github/ISSUE_TEMPLATE/feature.yml"
 copy_if_missing "${TPL}/github/workflows/sfk-policy.yml" ".github/workflows/sfk-policy.yml"
 copy_if_missing "${TPL}/docs/agents/issue-tracker.md" "docs/agents/issue-tracker.md"

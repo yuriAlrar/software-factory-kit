@@ -43,12 +43,14 @@ curl -fsSL https://raw.githubusercontent.com/yuriAlrar/software-factory-kit/main
 
 ### ツール別の初回設定
 
+- **Git Worktree（手動 `git worktree add` を含む全ツール）**:
+  - `.githooks/post-checkout` が新規 worktree 作成時を検知し、自動でハーネスを展開します（オフラインかつキャッシュ空のときは親リポから自動引き継ぎ）。
 - **Orca IDE**:
   - `orca.yaml` がリポジトリに含まれていれば、新規 Worktree 作成時に自動で `.sfk/sync.sh` が完了してからエージェントが起動します（追加設定不要）。
 - **VSCode**:
   - フォルダを開くと初回に「Automatic Tasks in Folder」を許可するか確認が表示されます。許可すると、以降はフォルダを開くたびにバックグラウンドで自動同期されます（コマンドパレット → `Tasks: Manage Automatic Tasks` でも変更可能）。
 - **Claude Code**:
-  - セッション開始時（`SessionStart`）に自動同期されます。
+  - セッション開始時（`SessionStart`）に自動同期されます。また、`.worktreeinclude` により Claude Code の worktree 作成時にも親リポから自動コピーされます。
   - なお、Claude Code 直接起動時に更新が発生した場合、エージェント定義・`.claude/CLAUDE.md` の変更は次回セッションから反映されます（更新時はメッセージで 1 行通知されます）。すぐに反映したい場合はセッションを再起動してください。
 - **Antigravity (AGY)**:
   - セッション開始時（`SessionStart`）に自動同期され、`.agents/rules/sfk-process.md`・`.agents/skills.json`・`.agents/hooks.json` が有効になります。
