@@ -225,4 +225,50 @@ describe('init / sync / sfk CLI / Worktree / Git hooks E2E', () => {
     })
     assert.deepEqual(JSON.parse(agyOut), { decision: 'allow' })
   })
+
+  it('#19: 既存の非 sfk .claude/CLAUDE.md を上書き前にバックアップ退避し、Git 追跡残存を init/doctor で検知する', () => {
+    const repo = makeTempDir('sfk-migrate-proj-')
+    initGitRepo(repo)
+
+    // 既存ハーネス（Git 追跡済み）を事前に配置
+    fs.mkdirSync(path.join(repo, '.claude/agents'), { recursive: true })
+    const legacyClaudeMd = '# 旧 PJ 独自ルール\nこの内容は消えてはいけない。\n'
+    fs.writeFileSync(path.join(repo, '.claude/CLAUDE.md'), legacyClaudeMd)
+    fs.writeFileSync(path.join(repo, '.claude/agents/implementer.md'), '# legacy agent\n')
+    execFileSync('git', ['add', '.claude/CLAUDE.md', '.claude/agents/implementer.md'], { cwd: repo, env: cleanEnv(), stdio: 'pipe' })
+    execFileSync('git', ['commit', '-m', 'legacy harness'], { cwd: repo, env: cleanEnv(), stdio: 'pipe' })
+
+    // init.sh 実行: 既存 .claude/CLAUDE.md が .pre-sfk.bak へ退避され、追跡残存の警告が出ること
+    const initRes = spawnSync('bash', [path.join(KIT_ROOT, 'sync/init.sh'), '--target', repo], {
+      cwd: repo,
+      env: cleanEnv({ SFK_LOCAL_SOURCE: KIT_ROOT }),
+      encoding: 'utf8',
+    })
+    assert.equal(initRes.status, 0, initRes.stderr)
+    assert.match(initRes.stderr, /\.claude\/CLAUDE\.md\.pre-sfk\.bak/)
+    assert.match(initRes.stderr, /git rm --cached/)
+
+    // バックアップに旧内容がそのまま残っており、本体は sfk 管理版に差し替わっていること
+    assert.equal(fs.readFileSync(path.join(repo, '.claude/CLAUDE.md.pre-sfk.bak'), 'utf8'), legacyClaudeMd)
+    assert.match(fs.readFileSync(path.join(repo, '.claude/CLAUDE.md'), 'utf8'), /sfk（software-factory-kit）が自動同期で管理します/)
+
+    // 2 回目の sfk update では sfk 管理済みのため新たなバックアップは増えないこと
+    execFileSync(path.join(repo, '.sfk/sfk'), ['update'], {
+      cwd: repo,
+      env: cleanEnv({ SFK_LOCAL_SOURCE: KIT_ROOT }),
+      stdio: 'pipe',
+    })
+    const bakFiles = fs.readdirSync(path.join(repo, '.claude')).filter(f => f.startsWith('CLAUDE.md.pre-sfk'))
+    assert.deepEqual(bakFiles, ['CLAUDE.md.pre-sfk.bak'])
+
+    // sfk doctor が追跡残存を WARN で検知すること
+    const doctorBefore = execFileSync(path.join(repo, '.sfk/sfk'), ['doctor'], { cwd: repo, env: cleanEnv(), encoding: 'utf8' })
+    assert.match(doctorBefore, /\[WARN\] 自動同期ファイルが Git 追跡されたまま残っています/)
+    assert.match(doctorBefore, /git rm --cached/)
+
+    // git rm --cached で追跡を解除すれば doctor が OK になること
+    execFileSync('git', ['rm', '--cached', '.claude/CLAUDE.md', '.claude/agents/implementer.md'], { cwd: repo, env: cleanEnv(), stdio: 'pipe' })
+    const doctorAfter = execFileSync(path.join(repo, '.sfk/sfk'), ['doctor'], { cwd: repo, env: cleanEnv(), encoding: 'utf8' })
+    assert.match(doctorAfter, /\[OK\]\s+自動同期ファイル（\.sfk\/\.manifest）に Git 追跡残存はありません/)
+  })
 })

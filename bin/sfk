@@ -184,6 +184,35 @@ case "$cmd" in
       fi
     fi
 
+    # 自動同期ファイル（.sfk/.manifest）の Git 追跡残存チェック（#19）
+    if [ -f "${PROJECT_ROOT}/.sfk/.manifest" ] && command -v git >/dev/null 2>&1 && git -C "$PROJECT_ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+      manifest_files=()
+      while IFS= read -r rel; do
+        [ -n "$rel" ] && manifest_files+=("$rel")
+      done < "${PROJECT_ROOT}/.sfk/.manifest"
+      tracked_files=()
+      if [ "${#manifest_files[@]}" -gt 0 ]; then
+        while IFS= read -r t; do
+          [ -n "$t" ] && tracked_files+=("$t")
+        done < <(git -C "$PROJECT_ROOT" ls-files -- "${manifest_files[@]}" 2>/dev/null || true)
+      fi
+      if [ "${#tracked_files[@]}" -gt 0 ]; then
+        echo "  [WARN] 自動同期ファイルが Git 追跡されたまま残っています（${#tracked_files[@]} 件）:"
+        for t in "${tracked_files[@]}"; do
+          echo "         - ${t}"
+        done
+        printf '         解除コマンド: git rm --cached'
+        for t in "${tracked_files[@]}"; do
+          printf ' %q' "$t"
+        done
+        printf '\n'
+        warn=$((warn + 1))
+      else
+        echo "  [OK]   自動同期ファイル（.sfk/.manifest）に Git 追跡残存はありません"
+        ok=$((ok + 1))
+      fi
+    fi
+
     echo "--- 結果: OK ${ok} / WARN・NG ${warn} ---"
     ;;
   pr-base)
