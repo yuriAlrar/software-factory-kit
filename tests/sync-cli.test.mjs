@@ -71,7 +71,8 @@ describe('init / sync / sfk CLI / Worktree / Git hooks E2E', () => {
       '.claude/skills/harness-issues/SKILL.md',
       '.agents/hooks.json',
       '.agents/skills.json',
-      '.agents/rules/sfk-process.md',
+      '.agents/plugins/sfk/plugin.json',
+      '.agents/plugins/sfk/rules/AGENTS.md',
       '.vscode/tasks.json',
       'orca.yaml',
       '.worktreeinclude',
@@ -93,7 +94,10 @@ describe('init / sync / sfk CLI / Worktree / Git hooks E2E', () => {
     assert.doesNotMatch(status, /\.sfk\/kit/)
     assert.doesNotMatch(status, /\.claude\/CLAUDE\.md/)
     assert.doesNotMatch(status, /\.claude\/agents\//)
-    assert.doesNotMatch(status, /\.agents\/rules\/sfk-process\.md/)
+    assert.doesNotMatch(status, /\.agents\/plugins\/sfk\//)
+    // AGY の 24KB ルール上限に収まっていること（#18）
+    const agyRulesSize = fs.statSync(path.join(repo, '.agents/plugins/sfk/rules/AGENTS.md')).size
+    assert.ok(agyRulesSize > 0 && agyRulesSize < 24000, 'AGY ルールが 24KB 未満であること')
 
     // ./.sfk/sfk status / doctor / version が動作すること
     const ver = execFileSync(path.join(repo, '.sfk/sfk'), ['version'], { cwd: repo, env: cleanEnv(), encoding: 'utf8' }).trim()
@@ -173,7 +177,7 @@ describe('init / sync / sfk CLI / Worktree / Git hooks E2E', () => {
     assert.equal(fs.existsSync(path.join(wtDir, '.sfk/kit/VERSION')), true, 'post-checkout により .sfk/kit が自動展開されること')
     assert.equal(fs.existsSync(path.join(wtDir, '.claude/CLAUDE.md')), true, 'post-checkout により .claude/CLAUDE.md が自動展開されること')
     assert.equal(fs.existsSync(path.join(wtDir, '.claude/agents/implementer.md')), true, 'post-checkout によりエージェント定義が自動展開されること')
-    assert.equal(fs.existsSync(path.join(wtDir, '.agents/rules/sfk-process.md')), true, 'post-checkout により AGY ルールが自動展開されること')
+    assert.equal(fs.existsSync(path.join(wtDir, '.agents/plugins/sfk/rules/AGENTS.md')), true, 'post-checkout により AGY プラグインルールが自動展開されること')
 
     // 完全オフラインかつキャッシュ空でも、git worktree add だけで親リポの .sfk/kit から自動引き継ぎされること
     const emptyCache = makeTempDir('sfk-wt-empty-cache-')
@@ -185,7 +189,7 @@ describe('init / sync / sfk CLI / Worktree / Git hooks E2E', () => {
     })
     assert.equal(fs.existsSync(path.join(wtOfflineDir, '.sfk/kit/VERSION')), true, 'オフライン時でも親リポから .sfk/kit を引き継ぐこと')
     assert.equal(fs.existsSync(path.join(wtOfflineDir, '.claude/CLAUDE.md')), true, 'オフライン時でも親リポから .claude/CLAUDE.md を引き継ぐこと')
-    assert.equal(fs.existsSync(path.join(wtOfflineDir, '.agents/rules/sfk-process.md')), true, 'オフライン時でも親リポから AGY ルールを引き継ぐこと')
+    assert.equal(fs.existsSync(path.join(wtOfflineDir, '.agents/plugins/sfk/rules/AGENTS.md')), true, 'オフライン時でも親リポから AGY プラグインルールを引き継ぐこと')
 
     // 通常のブランチ切り替えでは post-checkout がゼロハッシュでないため即終了し問題なく切り替わること
     execFileSync('git', ['switch', '-c', 'feature/issue3'], {

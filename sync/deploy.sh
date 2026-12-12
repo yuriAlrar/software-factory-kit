@@ -53,8 +53,13 @@ if [ -f "${KIT_DEST}/harness/rules/process.md" ]; then
   deploy_file "${KIT_DEST}/harness/rules/process.md" ".claude/CLAUDE.md"
 fi
 
+# AGY プラグイン形式（.agents/plugins/sfk/）で自動配置し、ルート AGENTS.md と衝突せず常時自動ロードさせる（#18）
+if [ -f "${KIT_DEST}/harness/rules/agy-plugin.json" ]; then
+  deploy_file "${KIT_DEST}/harness/rules/agy-plugin.json" ".agents/plugins/sfk/plugin.json"
+fi
+
 if [ -f "${KIT_DEST}/harness/rules/agy-adapter.md" ]; then
-  deploy_file "${KIT_DEST}/harness/rules/agy-adapter.md" ".agents/rules/sfk-process.md"
+  deploy_file "${KIT_DEST}/harness/rules/agy-adapter.md" ".agents/plugins/sfk/rules/AGENTS.md"
 fi
 
 if [ -d "${KIT_DEST}/harness/agents" ]; then

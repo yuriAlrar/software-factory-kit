@@ -5,4 +5,5 @@
 .claude/CLAUDE.md
 .claude/agents/
 .claude/skills/harness-issues/
+.agents/plugins/sfk/
 .agents/rules/sfk-process.md

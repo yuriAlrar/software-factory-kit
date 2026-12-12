@@ -199,6 +199,7 @@ export function computeGitignorePatch(existingText, { ignoreWorktreeInclude = tr
     '.claude/CLAUDE.md',
     '.claude/agents/',
     '.claude/skills/harness-issues/',
+    '.agents/plugins/sfk/',
     '.agents/rules/sfk-process.md',
   ]
   if (ignoreWorktreeInclude) requiredLines.push('.worktreeinclude')

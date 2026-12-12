@@ -53,7 +53,8 @@ curl -fsSL https://raw.githubusercontent.com/yuriAlrar/software-factory-kit/main
   - セッション開始時（`SessionStart`）に自動同期されます。また、`.worktreeinclude` により Claude Code の worktree 作成時にも親リポから自動コピーされます。
   - なお、Claude Code 直接起動時に更新が発生した場合、エージェント定義・`.claude/CLAUDE.md` の変更は次回セッションから反映されます（更新時はメッセージで 1 行通知されます）。すぐに反映したい場合はセッションを再起動してください。
 - **Antigravity (AGY)**:
-  - セッション開始時（`SessionStart`）に自動同期され、`.agents/rules/sfk-process.md`・`.agents/skills.json`・`.agents/hooks.json` が有効になります。
+  - セッション開始時（`SessionStart`）に自動同期され、AGY ローカルプラグイン（`.agents/plugins/sfk/rules/AGENTS.md`）として共通プロセスが常時自動ロードされます（`.agents/skills.json`・`.agents/hooks.json` も有効）。
+  - プロジェクト固有のルート `CLAUDE.md` も AGY 起動時に自動インラインしたい場合は、任意でルート `AGENTS.md` に `@[プロジェクト固有規約](CLAUDE.md)` を記載してください（`AGENTS.md` が無い場合でもプラグイン側ルールから `CLAUDE.md` 参照を案内します）。
 - **手動ですぐ最新化したいとき**:
   ```bash
   ./.sfk/sfk update
