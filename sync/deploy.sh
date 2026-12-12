@@ -50,6 +50,17 @@ deploy_file() {
 }
 
 if [ -f "${KIT_DEST}/harness/rules/process.md" ]; then
+  # 既存の非 sfk 管理 .claude/CLAUDE.md があれば上書き前にバックアップ退避する（#19）
+  existing_claude_md="${TARGET_DIR}/.claude/CLAUDE.md"
+  if [ -f "$existing_claude_md" ] && ! grep -Fq "sfk（software-factory-kit）が自動同期で管理します" "$existing_claude_md"; then
+    bak_rel=".claude/CLAUDE.md.pre-sfk.bak"
+    if [ -e "${TARGET_DIR}/${bak_rel}" ]; then
+      bak_rel=".claude/CLAUDE.md.pre-sfk.$(date -u +%Y%m%d%H%M%S).bak"
+    fi
+    cp "$existing_claude_md" "${TARGET_DIR}/${bak_rel}"
+    echo "[sfk] 警告: 既存の非 sfk 管理ファイル .claude/CLAUDE.md を上書き前に ${bak_rel} へ退避しました。" >&2
+    echo "[sfk] プロジェクト固有の規約が含まれる場合は、リポジトリルートの CLAUDE.md へ移設したうえで退避ファイルを削除してください。" >&2
+  fi
   deploy_file "${KIT_DEST}/harness/rules/process.md" ".claude/CLAUDE.md"
 fi
 
