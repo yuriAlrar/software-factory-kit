@@ -1,8 +1,11 @@
-<!-- このファイルは sfk（software-factory-kit）が自動同期で管理します。プロジェクト固有の規約はリポジトリルートの CLAUDE.md と .sfk/config.json を参照してください。 -->
+<!-- このファイルは sfk（software-factory-kit）が AGY プラグイン（.agents/plugins/sfk/rules/AGENTS.md）として自動同期で管理します。プロジェクト固有の規約はリポジトリルートの CLAUDE.md と .sfk/config.json を参照してください。 -->
 
 # 共通開発プロセス（Antigravity / AGY 読み替えガイド）
 
-このリポジトリの共通開発プロセス正本は `.claude/CLAUDE.md`、プロジェクト固有の規約・技術スタック・コマンドはリポジトリルートの `CLAUDE.md` および `.sfk/config.json` にあります。コードの変更やレビューを行う前に、作業に関係する節を確認してください。
+> **作業開始前の必須確認**: AGY はリポジトリルートの `CLAUDE.md` や `.claude/CLAUDE.md` を自動読み込みしません。コードの調査・変更・レビューに入る前に、必要に応じて以下を `read_file` で確認してください。
+> - リポジトリルートの **`CLAUDE.md`**（プロジェクト固有の技術スタック・設計規約・コマンド）
+> - **`.sfk/config.json`**（ブランチ・テストコマンド・ポリシー設定）
+> - **`.claude/CLAUDE.md`**（共通開発プロセス・手順 1〜7 の詳細正本）
 
 このファイルでは、Antigravity（AGY）で同じ Issue 駆動開発（IDD）とサブエージェント・オーケストレーションを回すための要点と読み替えを定めます。
 
