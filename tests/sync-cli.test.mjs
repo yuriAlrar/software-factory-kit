@@ -271,4 +271,62 @@ describe('init / sync / sfk CLI / Worktree / Git hooks E2E', () => {
     const doctorAfter = execFileSync(path.join(repo, '.sfk/sfk'), ['doctor'], { cwd: repo, env: cleanEnv(), encoding: 'utf8' })
     assert.match(doctorAfter, /\[OK\]\s+自動同期ファイル（\.sfk\/\.manifest）に Git 追跡残存はありません/)
   })
+
+  it('#20: .claude/settings.json や .agents/hooks.json に sfk 以外のフックが併存するとき doctor が WARN で案内する', () => {
+    const repo = makeTempDir('sfk-legacy-hooks-proj-')
+    initGitRepo(repo)
+
+    // 既存の旧フックを事前に配置した状態で init.sh を実行（非破壊マージされる）
+    fs.mkdirSync(path.join(repo, '.claude'), { recursive: true })
+    fs.mkdirSync(path.join(repo, '.agents'), { recursive: true })
+    fs.writeFileSync(path.join(repo, '.claude/settings.json'), JSON.stringify({
+      hooks: {
+        SessionStart: [
+          {
+            hooks: [
+              { type: 'command', command: 'bash "$CLAUDE_PROJECT_DIR"/.claude/hooks/legacy-session.sh' },
+            ],
+          },
+        ],
+      },
+    }, null, 2))
+    fs.writeFileSync(path.join(repo, '.agents/hooks.json'), JSON.stringify({
+      'legacy-guard': {
+        PreToolUse: [
+          {
+            matcher: 'run_command',
+            hooks: [
+              { type: 'command', command: '../.agents/hooks/legacy-pre.sh' },
+            ],
+          },
+        ],
+      },
+    }, null, 2))
+
+    execFileSync('bash', [path.join(KIT_ROOT, 'sync/init.sh'), '--target', repo], {
+      cwd: repo,
+      env: cleanEnv({ SFK_LOCAL_SOURCE: KIT_ROOT }),
+      stdio: 'pipe',
+    })
+
+    // 併存フックが doctor で WARN として列挙されること
+    const doctorWarn = execFileSync(path.join(repo, '.sfk/sfk'), ['doctor'], { cwd: repo, env: cleanEnv(), encoding: 'utf8' })
+    assert.match(doctorWarn, /\[WARN\] sfk 以外のフックが併存しています（2 件）/)
+    assert.match(doctorWarn, /legacy-session\.sh/)
+    assert.match(doctorWarn, /legacy-pre\.sh/)
+
+    // 旧フックを整理した後は doctor が OK になること
+    const claudeCfg = JSON.parse(fs.readFileSync(path.join(repo, '.claude/settings.json'), 'utf8'))
+    claudeCfg.hooks.SessionStart = claudeCfg.hooks.SessionStart.filter(
+      e => !JSON.stringify(e).includes('legacy-session.sh'),
+    )
+    fs.writeFileSync(path.join(repo, '.claude/settings.json'), JSON.stringify(claudeCfg, null, 2))
+
+    const agyCfg = JSON.parse(fs.readFileSync(path.join(repo, '.agents/hooks.json'), 'utf8'))
+    delete agyCfg['legacy-guard']
+    fs.writeFileSync(path.join(repo, '.agents/hooks.json'), JSON.stringify(agyCfg, null, 2))
+
+    const doctorOk = execFileSync(path.join(repo, '.sfk/sfk'), ['doctor'], { cwd: repo, env: cleanEnv(), encoding: 'utf8' })
+    assert.match(doctorOk, /\[OK\]\s+\.claude\/settings\.json・\.agents\/hooks\.json に sfk 以外の併存フックはありません/)
+  })
 })

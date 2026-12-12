@@ -213,6 +213,44 @@ case "$cmd" in
       fi
     fi
 
+    # 既存フックと sfk フックの併存チェック（#20）
+    if command -v jq >/dev/null 2>&1; then
+      extra_hooks=()
+      if [ -f "${PROJECT_ROOT}/.claude/settings.json" ]; then
+        while IFS= read -r line; do
+          [ -n "$line" ] && extra_hooks+=(".claude/settings.json: ${line}")
+        done < <(jq -r '
+          (.hooks // {}) | to_entries[] | .key as $ev |
+          (.value // [])[] |
+          ((.hooks // [.])[]) |
+          select(type == "object" and (.command? | type == "string") and (.command | contains(".sfk/run-hook.sh") | not)) |
+          "\($ev) -> \(.command)"
+        ' "${PROJECT_ROOT}/.claude/settings.json" 2>/dev/null || true)
+      fi
+      if [ -f "${PROJECT_ROOT}/.agents/hooks.json" ]; then
+        while IFS= read -r line; do
+          [ -n "$line" ] && extra_hooks+=(".agents/hooks.json: ${line}")
+        done < <(jq -r '
+          to_entries[] | .key as $name |
+          (.value | if type == "object" then to_entries[] else empty end) | .key as $ev |
+          (.value | if type == "array" then .[] else empty end) |
+          ((.hooks // [.])[]) |
+          select(type == "object" and (.command? | type == "string") and (.command | contains(".sfk/run-hook.sh") | not)) |
+          "\($name)/\($ev) -> \(.command)"
+        ' "${PROJECT_ROOT}/.agents/hooks.json" 2>/dev/null || true)
+      fi
+      if [ "${#extra_hooks[@]}" -gt 0 ]; then
+        echo "  [WARN] sfk 以外のフックが併存しています（${#extra_hooks[@]} 件）。旧ハーネス由来の重複フックであれば手動で整理してください:"
+        for h in "${extra_hooks[@]}"; do
+          echo "         - ${h}"
+        done
+        warn=$((warn + 1))
+      elif [ -f "${PROJECT_ROOT}/.claude/settings.json" ] || [ -f "${PROJECT_ROOT}/.agents/hooks.json" ]; then
+        echo "  [OK]   .claude/settings.json・.agents/hooks.json に sfk 以外の併存フックはありません"
+        ok=$((ok + 1))
+      fi
+    fi
+
     echo "--- 結果: OK ${ok} / WARN・NG ${warn} ---"
     ;;
   pr-base)

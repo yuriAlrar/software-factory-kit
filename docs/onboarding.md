@@ -24,8 +24,9 @@ curl -fsSL https://raw.githubusercontent.com/yuriAlrar/software-factory-kit/main
    - PJ 固有の追加チェック（例: `surface.mjs` 等）があれば `policy.customCommitChecks` / `customPrChecks`
 2. **ルート `CLAUDE.md` にプロジェクト固有規約を記載**
    - 技術スタック・ディレクトリ構成・コーディング規約・ドメイン知識をルート `CLAUDE.md` にまとめます（`.claude/CLAUDE.md` は `sfk` が自動管理します）。
-3. **既存設定ファイルのマージ（既存 PJ の場合）**
-   - `init.sh` は既存の `.claude/settings.json`・`.agents/hooks.json`・`.vscode/tasks.json`・`orca.yaml`・`.githooks/*` を上書きしません。既存ファイルがある場合は `.sfk/kit/templates/` を参考にフック呼び出し（`.sfk/run-hook.sh` / `.sfk/sync.sh`）と、`.claude/settings.json` の `sandbox.filesystem.denyWrite` / `permissions.deny`（sfk 管理ファイルの書き込み禁止）をマージしてください。
+3. **既存設定ファイルのマージと旧ハーネス整理（既存 PJ の場合）**
+   - `init.sh` / `./.sfk/sfk update` は既存の `.claude/settings.json`・`.agents/hooks.json`・`.agents/skills.json`・`.vscode/tasks.json` を壊さずに非破壊マージします（`sfk` フックや `sandbox.filesystem.denyWrite` 等の不足分のみ追記）。
+   - 旧ハーネスから移行する場合は、下記の「[§4. 既存ハーネスからの移行チェックリスト](#4-既存ハーネスからの移行チェックリスト既存-pj-向け)」に沿って退避ファイル・追跡残存・旧フックを整理してください。
 4. **診断してコミット**
    ```bash
    ./.sfk/sfk doctor
@@ -87,3 +88,21 @@ git diff            # 差分を確認してコミット
 - エージェントが Bash / `run_command` から保護ファイルを直接書き換える操作は、Claude Code では `sandbox.filesystem.denyWrite`＋フック、AGY では `PreToolUse` フック（`guard-sfk-command.sh`）でブロックされます。
 - AGY のグローバル設定（`~/.gemini/antigravity-cli/settings.json`）でツール権限レベルの上乗せ保護を行いたい場合は、`.sfk/kit/templates/agents/permissions-snippet.json` を取り込めます。
 - 対象の一覧と層構成は [アーキテクチャ設計 §4](architecture.md) を参照してください。
+
+---
+
+## 4. 既存ハーネスからの移行チェックリスト（既存 PJ 向け）
+
+すでに独自ハーネス（旧 `.claude/CLAUDE.md`・`.claude/hooks/*`・`.agents/hooks/*`・`.githooks/*` 等）を運用しているプロジェクトへ `sfk` を導入する際は、`install.sh` 実行後に以下の 4 点を確認してください。
+
+1. **退避された旧 `.claude/CLAUDE.md` の移設**
+   - 非 `sfk` 管理の `.claude/CLAUDE.md` が存在した場合、`sfk` は上書き前に `.claude/CLAUDE.md.pre-sfk.bak` へ自動退避します。
+   - 退避ファイルにプロジェクト固有の規約・コマンドが含まれていればルート `CLAUDE.md` へ移設し、完了後に `.claude/CLAUDE.md.pre-sfk.bak` を削除してください。
+2. **自動同期ファイルの Git 追跡解除**
+   - `.gitignore` に自動同期ファイル（`.claude/CLAUDE.md`・`.claude/agents/*` 等）を追記しても、過去にコミット済みのファイルは Git 追跡が残ります。
+   - `./.sfk/sfk doctor` が `[WARN]` と `git rm --cached ...` コマンドを案内するので、そのまま実行してインデックスからのみ外してください（ローカルのファイル実体は残ります）。
+3. **旧フックの重複整理**
+   - 非破壊マージにより、旧フック定義が `.claude/settings.json` や `.agents/hooks.json` に残る場合があります（`./.sfk/sfk doctor` が `sfk` 以外の併存フックを `[WARN]` で一覧表示します）。
+   - `sfk` の `.sfk/run-hook.sh` と役割が重複する旧フックエントリおよび不要になった旧スクリプト（`.claude/hooks/*`・`.agents/hooks/*` 等）を手動で削除してください（PJ 固有の独自フックはそのまま残して問題ありません）。
+4. **`core.hooksPath` を上書きする既存スクリプトの確認**
+   - `package.json` の `prepare` やセットアップスクリプトに `git config core.hooksPath .githooks` のような旧設定が残っていると、`npm install` 時に `.sfk/.githooks` から戻ってしまいます。不要になった旧 `.githooks` 設定は削除するか、`.sfk/.githooks` へ統一してください。
