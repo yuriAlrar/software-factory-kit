@@ -68,13 +68,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           SFK_PROJECT_ROOT: ${{ github.workspace }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_BODY: ${{ github.event.pull_request.body }}
           BASE_REF: ${{ github.event.pull_request.base.ref }}
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          printf '%s' "$PR_BODY" > "$RUNNER_TEMP/pr-body.md"
+          # Re-run 時も最新の PR 本文で判定するため GitHub API から実行時点の本文を取得する（#22）
+          if [ -n "${PR_NUMBER:-}" ] && gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" --jq '.body // ""' > "$RUNNER_TEMP/pr-body.md" 2>/dev/null; then
+            :
+          else
+            printf '%s' "$PR_BODY" > "$RUNNER_TEMP/pr-body.md"
+          fi
           node .sfk-ci-kit/scripts/policy/check-pr.mjs \
             --base-ref "$BASE_REF" \
             --head-ref "$HEAD_REF" \
