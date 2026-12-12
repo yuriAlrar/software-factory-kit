@@ -65,7 +65,12 @@
 "protectedPathsAllow": ["orca.yaml"]
 ```
 
-### `customCommitChecks` / `customPrChecks` の設定例（`kabel-app-001` の `surface.mjs` 連携）
+### `customCommitChecks` / `customPrChecks` の設定例
+
+> [!IMPORTANT]
+> **外部依存ゼロの制約（`customPrChecks`）**: `.github/workflows/reusable-policy.yml` は言語非依存・高速実行のため `npm ci` / `pip install` 等の依存インストールを行いません（`setup-command` 等も設けません）。
+> - **`customPrChecks`** には **外部パッケージに依存しない（Node.js 標準モジュール / POSIX シェルのみの）チェックスクリプト** を登録してください。
+> - `typescript` や `vue/compiler-sfc` 等、**npm / Python 依存のあるチェック**は、ローカルの **`customCommitChecks`** に登録し、CI では **PJ 側のワークフロー（依存インストール済みジョブ）** で実行してください。
 
 ```json
 "customCommitChecks": [
