@@ -57,7 +57,7 @@ find . -name '*.json' -not -path './.git/*' -not -path './.sfk/*' -exec sh -c 'j
 
 - **保護パスを追加・変更したとき**: 以下の 4 箇所をすべて一致させること
   1. `harness/hooks/lib/common.sh`（`sfk_default_protected_paths`）
-  2. `harness/hooks/lib/guard-sfk-command.sh`（`PROTECTED_RE`）
+  2. `scripts/policy/guard-command.mjs`（`DEFAULT_PROTECTED_PATHS`）
   3. `templates/claude/settings.json`（`sandbox.filesystem.denyWrite` と `permissions.deny`）
   4. `templates/agents/permissions-snippet.json`（`permissions.deny`）
 - **実行権限**: 新規追加した `.sh`・`bin/sfk`・`templates/sfk/{sfk,run-hook.sh}`・`templates/githooks/*`・`scripts/**/*.mjs` には `chmod +x` を付与する。

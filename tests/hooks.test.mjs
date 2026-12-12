@@ -186,10 +186,21 @@ describe('Claude Code フック契約', () => {
       'grep -n "IDD" .claude/agents/implementer.md',
       'echo "{}" > .sfk/config.json',
       './.sfk/sfk status',
+      `sed -i '' -e 's#old#.claude/CLAUDE.md#' CLAUDE.md`,
+      'git rm --cached .claude/CLAUDE.md',
+      'rm /tmp/wiki-copy/a.md && ./.sfk/sfk wiki push "レビュー更新"',
     ]) {
       const out = runDispatch('claude', 'pre-bash', { tool_input: { command: cmd } }, { cwd: repo })
       assert.equal(out.trim(), '', cmd)
     }
+
+    // policy.protectedPathsAllow が pre-bash でも一貫して効くこと（#21）
+    const allowRepo = makeTempRepo('feature/issue10', {
+      hooksPath: '.sfk/.githooks',
+      config: { policy: { protectedPathsAllow: ['orca.yaml'] } },
+    })
+    const allowOut = runDispatch('claude', 'pre-bash', { tool_input: { command: 'rm orca.yaml' } }, { cwd: allowRepo })
+    assert.equal(allowOut.trim(), '')
   })
 })
 
