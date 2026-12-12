@@ -87,4 +87,28 @@ if [ -d "${TARGET_DIR}/.git" ] || [ -f "${TARGET_DIR}/.git" ]; then
   git -C "$TARGET_DIR" config core.hooksPath .sfk/.githooks 2>/dev/null || true
 fi
 
+# 5. 自動同期ファイル（.sfk/.manifest）のうち Git 追跡されたまま残っているものを検知して案内（#19）
+if [ -f "${TARGET_DIR}/.sfk/.manifest" ] && command -v git >/dev/null 2>&1 && git -C "$TARGET_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  manifest_files=()
+  while IFS= read -r rel; do
+    [ -n "$rel" ] && manifest_files+=("$rel")
+  done < "${TARGET_DIR}/.sfk/.manifest"
+  if [ "${#manifest_files[@]}" -gt 0 ]; then
+    tracked_files=()
+    while IFS= read -r t; do
+      [ -n "$t" ] && tracked_files+=("$t")
+    done < <(git -C "$TARGET_DIR" ls-files -- "${manifest_files[@]}" 2>/dev/null || true)
+    if [ "${#tracked_files[@]}" -gt 0 ]; then
+      echo "" >&2
+      echo "[sfk init] 警告: 自動同期対象のファイルが Git 追跡されたまま残っています（${#tracked_files[@]} 件）。" >&2
+      echo "  .gitignore へ追記しても既存の追跡は解除されません。以下で追跡を解除してください（ローカルファイルは残ります）:" >&2
+      printf '  git rm --cached' >&2
+      for t in "${tracked_files[@]}"; do
+        printf ' %q' "$t" >&2
+      done
+      printf '\n\n' >&2
+    fi
+  fi
+fi
+
 echo "[sfk init] 完了しました。診断するには ./.sfk/sfk doctor を実行してください。"
