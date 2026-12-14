@@ -13,6 +13,22 @@ fi
 export SFK_PROJECT_ROOT="$PROJECT_ROOT"
 export SFK_KIT_DIR="$KIT_DIR"
 
+# node を探すだけで、見つからなくても終了しない（診断など、無くても続けたい処理用）
+try_node() {
+  if command -v node >/dev/null 2>&1; then
+    return 0
+  fi
+  export NVM_DIR="${NVM_DIR:-$HOME/.nvm}"
+  if [ -s "$NVM_DIR/nvm.sh" ]; then
+    set +u
+    # shellcheck disable=SC1091
+    . "$NVM_DIR/nvm.sh" >/dev/null 2>&1
+    nvm use >/dev/null 2>&1
+    set -u
+  fi
+  command -v node >/dev/null 2>&1
+}
+
 ensure_node() {
   if command -v node >/dev/null 2>&1; then
     return 0
@@ -102,6 +118,7 @@ case "$cmd" in
     echo "=== sfk doctor ==="
     ok=0
     warn=0
+    ng=0
     check_bin() {
       if command -v "$1" >/dev/null 2>&1; then
         echo "  [OK]   $1 ($(command -v "$1"))"
@@ -161,6 +178,7 @@ case "$cmd" in
       else
         echo "  [NG]   .sfk/config.json の JSON が壊れています"
         warn=$((warn + 1))
+        ng=$((ng + 1))
       fi
     fi
 
@@ -251,7 +269,38 @@ case "$cmd" in
       fi
     fi
 
-    echo "--- 結果: OK ${ok} / WARN・NG ${warn} ---"
+    # 依存ディレクトリ（worktree 共有）の診断（#35）
+    # node 検出はフック側（sfk_ensure_node）と揃え、nvm 経由の node しか無い環境でも省略されないようにする
+    if [ -f "${KIT_DIR}/scripts/doctor-deps.mjs" ] && try_node; then
+      deps_out=$(SFK_PROJECT_ROOT="$PROJECT_ROOT" node "${KIT_DIR}/scripts/doctor-deps.mjs" 2>/dev/null || true)
+      while IFS="$(printf '\t')" read -r level msg; do
+        [ -z "$level" ] && continue
+        case "$level" in
+          OK)
+            echo "  [OK]   ${msg}"
+            ok=$((ok + 1))
+            ;;
+          WARN)
+            echo "  [WARN] ${msg}"
+            warn=$((warn + 1))
+            ;;
+          NG)
+            echo "  [NG]   ${msg}"
+            warn=$((warn + 1))
+            ng=$((ng + 1))
+            ;;
+        esac
+      done <<DEPS_EOF
+${deps_out}
+DEPS_EOF
+    fi
+
+    echo "--- 結果: OK ${ok} / WARN $((warn - ng)) / NG ${ng} ---"
+    # [NG] は「失敗」として非ゼロ終了する（[WARN] は終了コードに影響しない）
+    if [ "$ng" -gt 0 ]; then
+      echo "[sfk] 解消が必要な問題があります（上の [NG] を参照）。" >&2
+      exit 1
+    fi
     ;;
   pr-base)
     ensure_node
@@ -287,7 +336,7 @@ sfk（software-factory-kit）補助 CLI
   update | fetch       最新の sfk を取得・展開し、シムと設定テンプレートを非破壊自動マージ（--kit-only でハーネス本体のみ）
   sync                 TTL 判定付きでハーネス本体を同期・展開
   status               適用中の版・取得元・同期ファイル数・テンプレート更新有無を表示
-  doctor               依存ツール・設定ファイル・フックの健全性を診断
+  doctor               依存ツール・設定ファイル・フック・依存ディレクトリの健全性を診断
   version              適用中の sfk バージョンを表示
 
 開発ワークフロー:

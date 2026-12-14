@@ -15,6 +15,17 @@ if [ -n "${SFK_SYNC_NOTICE:-}" ]; then
 "
 fi
 
+# 依存ディレクトリが未インストール（初期化が未了）なら 1 行で知らせる（#35）。
+# 検知と通知のみを行い、インストールやリンクの実行はしない。
+KIT_DIR="${SFK_KIT_DIR:-$(cd "$LIB_DIR/../../.." 2>/dev/null && pwd -P || true)}"
+if [ -n "$KIT_DIR" ] && [ -f "${KIT_DIR}/scripts/doctor-deps.mjs" ] && sfk_ensure_node; then
+  deps_notice=$(node "${KIT_DIR}/scripts/doctor-deps.mjs" --brief 2>/dev/null || true)
+  if [ -n "$deps_notice" ]; then
+    prefix="${prefix}${deps_notice}
+"
+  fi
+fi
+
 branch=$(git symbolic-ref --short -q HEAD 2>/dev/null || true)
 issue=$(sfk_extract_issue_number "$branch")
 branch_from=$(sfk_config_get '.git.branchFrom' 'origin/main')

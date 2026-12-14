@@ -5,3 +5,15 @@ scripts:
     bash .sfk/sync.sh
 
 setupAgentStartupPolicy: wait-for-setup
+
+worktree:
+  # gitignore 済みの依存ディレクトリを、メインチェックアウトから新規 Worktree へ共有します（#35）。
+  # Orca が Worktree 作成時にシンボリックリンクを張るため、手作業のインストールが要らなくなります。
+  # - 対象は gitignore 済みの「ディレクトリ」のみ（ファイルを共有するときは worktree.include を使います）。
+  # - グロブは展開されないため、monorepo は apps/web/node_modules のように列挙します。
+  # - 存在しないエントリは警告なく無視されるため、使わない PJ でもそのままで無害です。
+  # - リンク先に既に実体があれば上書きされません。
+  # この一覧が設定の正本です。./.sfk/sfk doctor とセッション開始フックは、ここに書かれた
+  # ディレクトリが Worktree 側に無いとき「初期化が未了」と知らせます（実行はしません）。
+  sharedDirectories:
+    - node_modules
