@@ -410,3 +410,38 @@ describe('worktree セッションでの cwd / --head / cd 解決（#7）', () =
     assert.doesNotMatch(issueOut.hookSpecificOutput.additionalContext, /issue #135/)
   })
 })
+
+describe('#35 R4: 依存の初期化が未了のときのセッション開始通知', () => {
+  it('#35 R4: Claude Code の additionalContext に初期化未了の 1 行が入る', () => {
+    const repo = makeTempRepo('main', { config: { deps: { sharedDirs: ['node_modules'] } } })
+    const out = runDispatch('claude', 'session-start', { cwd: repo }, { cwd: repo })
+    const parsed = JSON.parse(out)
+    const context = parsed.hookSpecificOutput.additionalContext
+    assert.match(context, /依存の初期化が未了/)
+    assert.match(context, /node_modules/)
+    assert.match(context, /テストを直そうとせず/)
+  })
+
+  it('#35 R4: 依存が揃っていれば初期化未了の行は入らない', () => {
+    const repo = makeTempRepo('main', { config: { deps: { sharedDirs: ['node_modules'] } } })
+    fs.mkdirSync(path.join(repo, 'node_modules'))
+    const out = runDispatch('claude', 'session-start', { cwd: repo }, { cwd: repo })
+    const context = JSON.parse(out).hookSpecificOutput.additionalContext
+    assert.ok(!/初期化が未了/.test(context), '依存が揃っているのに未初期化の通知が出ている')
+  })
+
+  it('#35 R4: deps 未設定の PJ では通知が出ない（既存 PJ への非破壊）', () => {
+    const repo = makeTempRepo('main')
+    const out = runDispatch('claude', 'session-start', { cwd: repo }, { cwd: repo })
+    const context = JSON.parse(out).hookSpecificOutput.additionalContext
+    assert.ok(!/初期化が未了/.test(context))
+  })
+
+  it('#35 R4: AGY の injectSteps にも同じ 1 行が入り、protojson が壊れない', () => {
+    const repo = makeTempRepo('main', { config: { deps: { sharedDirs: ['node_modules'] } } })
+    const out = runDispatch('agy', 'session-start', { cwd: repo }, { cwd: repo })
+    const parsed = JSON.parse(out)
+    assert.ok(Array.isArray(parsed.injectSteps), 'injectSteps が配列でない')
+    assert.match(JSON.stringify(parsed.injectSteps), /初期化が未了/)
+  })
+})

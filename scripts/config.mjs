@@ -42,6 +42,11 @@ export const DEFAULT_CONFIG = Object.freeze({
     preCommitTest: '',
     testWatchPaths: [],
   },
+  deps: {
+    sharedDirs: [],
+    manifests: [],
+    cachePaths: [],
+  },
   policy: {
     maintainedSpecs: [],
     cochangeRules: [],

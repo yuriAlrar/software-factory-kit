@@ -44,6 +44,11 @@
       "*.vue"
     ]
   },
+  "deps": {
+    "sharedDirs": ["node_modules"],
+    "manifests": ["package.json", "package-lock.json"],
+    "cachePaths": ["node_modules/.cache", "node_modules/.vite"]
+  },
   "policy": {
     "maintainedSpecs": [],
     "cochangeRules": [],

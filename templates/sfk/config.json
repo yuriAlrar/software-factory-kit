@@ -29,6 +29,11 @@
     "preCommitTest": "",
     "testWatchPaths": []
   },
+  "deps": {
+    "sharedDirs": [],
+    "manifests": [],
+    "cachePaths": []
+  },
   "policy": {
     "maintainedSpecs": [],
     "cochangeRules": [],

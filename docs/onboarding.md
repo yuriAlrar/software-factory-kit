@@ -20,6 +20,7 @@ curl -fsSL https://raw.githubusercontent.com/yuriAlrar/software-factory-kit/main
 1. **`.sfk/config.json` をプロジェクトに合わせて調整**
    - `git.branchFrom` / `git.defaultBaseBranch`（例: `staging`, `main`, `dev-x370` 等）
    - `commands`（`test`, `testChanged`, `lint`, `typecheck`, `preCommitTest`, `testWatchPaths`）
+   - `deps`（`sharedDirs`, `manifests`, `cachePaths`）: worktree へ共有する依存ディレクトリ。`orca.yaml` の `worktree.sharedDirectories` と一致させる
    - 保守する仕様書がある PJ のみ `policy.maintainedSpecs`・`policy.cochangeRules`
    - PJ 固有の追加チェック（例: `surface.mjs` 等）があれば `policy.customCommitChecks` / `customPrChecks`
 2. **ルート `CLAUDE.md` にプロジェクト固有規約を記載**

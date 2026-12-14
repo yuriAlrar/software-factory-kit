@@ -38,6 +38,11 @@
       "*.py"
     ]
   },
+  "deps": {
+    "sharedDirs": [],
+    "manifests": ["pyproject.toml", "uv.lock"],
+    "cachePaths": []
+  },
   "policy": {
     "maintainedSpecs": [],
     "cochangeRules": [],
