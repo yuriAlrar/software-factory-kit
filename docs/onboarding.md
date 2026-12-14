@@ -20,15 +20,23 @@ curl -fsSL https://raw.githubusercontent.com/yuriAlrar/software-factory-kit/main
 1. **`.sfk/config.json` をプロジェクトに合わせて調整**
    - `git.branchFrom` / `git.defaultBaseBranch`（例: `staging`, `main`, `dev-x370` 等）
    - `commands`（`test`, `testChanged`, `lint`, `typecheck`, `preCommitTest`, `testWatchPaths`）
-   - `deps`（`sharedDirs`, `manifests`, `cachePaths`）: worktree へ共有する依存ディレクトリ。`orca.yaml` の `worktree.sharedDirectories` と一致させる
    - 保守する仕様書がある PJ のみ `policy.maintainedSpecs`・`policy.cochangeRules`
    - PJ 固有の追加チェック（例: `surface.mjs` 等）があれば `policy.customCommitChecks` / `customPrChecks`
-2. **ルート `CLAUDE.md` にプロジェクト固有規約を記載**
+2. **`orca.yaml` の `worktree.sharedDirectories` を PJ に合わせる（Orca を使う PJ のみ）**
+   - 新しい Worktree を作ったとき、依存（`node_modules` 等）が無いままでは Lint・型チェック・テストを 1 つも実行できません。`orca.yaml` に次を書いておくと、Orca が Worktree 作成時にメインチェックアウトの依存ディレクトリへシンボリックリンクを張ります。
+     ```yaml
+     worktree:
+       sharedDirectories:
+         - node_modules
+     ```
+   - 対象は **gitignore 済みのディレクトリのみ**です（ファイルは `worktree.include`）。**グロブは展開されない**ため、monorepo は `apps/web/node_modules` のように列挙します。存在しないエントリは警告なく無視されるため、使わない PJ はそのままで構いません。リンク先に既に実体があれば上書きされません。
+   - この一覧が設定の正本です。`./.sfk/sfk doctor` とセッション開始フックは、ここに書かれたディレクトリが Worktree 側に無ければ「初期化が未了」と知らせます（インストールやリンクの実行はしません）。
+3. **ルート `CLAUDE.md` にプロジェクト固有規約を記載**
    - 技術スタック・ディレクトリ構成・コーディング規約・ドメイン知識をルート `CLAUDE.md` にまとめます（`.claude/CLAUDE.md` は `sfk` が自動管理します）。
-3. **既存設定ファイルのマージと旧ハーネス整理（既存 PJ の場合）**
+4. **既存設定ファイルのマージと旧ハーネス整理（既存 PJ の場合）**
    - `init.sh` / `./.sfk/sfk update` は既存の `.claude/settings.json`・`.agents/hooks.json`・`.agents/skills.json`・`.vscode/tasks.json` を壊さずに非破壊マージします（`sfk` フックや `sandbox.filesystem.denyWrite` 等の不足分のみ追記）。
    - 旧ハーネスから移行する場合は、下記の「[§4. 既存ハーネスからの移行チェックリスト](#4-既存ハーネスからの移行チェックリスト既存-pj-向け)」に沿って退避ファイル・追跡残存・旧フックを整理してください。
-4. **診断してコミット**
+5. **診断してコミット**
    ```bash
    ./.sfk/sfk doctor
    ```

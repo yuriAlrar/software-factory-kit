@@ -412,25 +412,54 @@ describe('worktree セッションでの cwd / --head / cd 解決（#7）', () =
 })
 
 describe('#35 R4: 依存の初期化が未了のときのセッション開始通知', () => {
+  const ORCA_YAML = 'worktree:\n  sharedDirectories:\n    - node_modules\n'
+
+  /** メインチェックアウトと worktree の組を作り、worktree のパスを返す。 */
+  function makeWorktree({ sharedInMain = true, sharedInWorktree = false } = {}) {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), 'sfk-hooks-wt-'))
+    tempDirs.push(base)
+    const main = path.join(base, 'main')
+    fs.mkdirSync(main)
+    const env = cleanEnv()
+    const git = args => execFileSync('git', args, { cwd: main, env, stdio: 'pipe' })
+    git(['init', '-b', 'main'])
+    git(['config', 'user.email', 'test@example.com'])
+    git(['config', 'user.name', 'Test'])
+    fs.writeFileSync(path.join(main, 'orca.yaml'), ORCA_YAML)
+    fs.writeFileSync(path.join(main, '.gitignore'), 'node_modules/\n')
+    git(['add', '-A'])
+    git(['commit', '-m', 'init'])
+    const worktree = path.join(base, 'wt')
+    git(['worktree', 'add', '-b', 'feature/issue35', worktree])
+    if (sharedInMain) fs.mkdirSync(path.join(main, 'node_modules'))
+    if (sharedInWorktree) fs.mkdirSync(path.join(worktree, 'node_modules'))
+    return worktree
+  }
+
   it('#35 R4: Claude Code の additionalContext に初期化未了の 1 行が入る', () => {
-    const repo = makeTempRepo('main', { config: { deps: { sharedDirs: ['node_modules'] } } })
-    const out = runDispatch('claude', 'session-start', { cwd: repo }, { cwd: repo })
-    const parsed = JSON.parse(out)
-    const context = parsed.hookSpecificOutput.additionalContext
+    const worktree = makeWorktree()
+    const out = runDispatch('claude', 'session-start', { cwd: worktree }, { cwd: worktree })
+    const context = JSON.parse(out).hookSpecificOutput.additionalContext
     assert.match(context, /依存の初期化が未了/)
     assert.match(context, /node_modules/)
     assert.match(context, /テストを直そうとせず/)
   })
 
   it('#35 R4: 依存が揃っていれば初期化未了の行は入らない', () => {
-    const repo = makeTempRepo('main', { config: { deps: { sharedDirs: ['node_modules'] } } })
-    fs.mkdirSync(path.join(repo, 'node_modules'))
-    const out = runDispatch('claude', 'session-start', { cwd: repo }, { cwd: repo })
+    const worktree = makeWorktree({ sharedInWorktree: true })
+    const out = runDispatch('claude', 'session-start', { cwd: worktree }, { cwd: worktree })
     const context = JSON.parse(out).hookSpecificOutput.additionalContext
     assert.ok(!/初期化が未了/.test(context), '依存が揃っているのに未初期化の通知が出ている')
   })
 
-  it('#35 R4: deps 未設定の PJ では通知が出ない（既存 PJ への非破壊）', () => {
+  it('#35 R4: 共有元に依存が無い PJ では通知が出ない（使っていない PJ への誤検知防止）', () => {
+    const worktree = makeWorktree({ sharedInMain: false })
+    const out = runDispatch('claude', 'session-start', { cwd: worktree }, { cwd: worktree })
+    const context = JSON.parse(out).hookSpecificOutput.additionalContext
+    assert.ok(!/初期化が未了/.test(context))
+  })
+
+  it('#35 R4: orca.yaml が無い PJ では通知が出ない（既存 PJ への非破壊）', () => {
     const repo = makeTempRepo('main')
     const out = runDispatch('claude', 'session-start', { cwd: repo }, { cwd: repo })
     const context = JSON.parse(out).hookSpecificOutput.additionalContext
@@ -438,8 +467,8 @@ describe('#35 R4: 依存の初期化が未了のときのセッション開始�
   })
 
   it('#35 R4: AGY の injectSteps にも同じ 1 行が入り、protojson が壊れない', () => {
-    const repo = makeTempRepo('main', { config: { deps: { sharedDirs: ['node_modules'] } } })
-    const out = runDispatch('agy', 'session-start', { cwd: repo }, { cwd: repo })
+    const worktree = makeWorktree()
+    const out = runDispatch('agy', 'session-start', { cwd: worktree }, { cwd: worktree })
     const parsed = JSON.parse(out)
     assert.ok(Array.isArray(parsed.injectSteps), 'injectSteps が配列でない')
     assert.match(JSON.stringify(parsed.injectSteps), /初期化が未了/)

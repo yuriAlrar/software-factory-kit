@@ -13,6 +13,7 @@ worktree:
   # - グロブは展開されないため、monorepo は apps/web/node_modules のように列挙します。
   # - 存在しないエントリは警告なく無視されるため、使わない PJ でもそのままで無害です。
   # - リンク先に既に実体があれば上書きされません。
-  # ここの一覧と .sfk/config.json の deps.sharedDirs は一致させてください（./.sfk/sfk doctor が食い違いを検知します）。
+  # この一覧が設定の正本です。./.sfk/sfk doctor とセッション開始フックは、ここに書かれた
+  # ディレクトリが Worktree 側に無いとき「初期化が未了」と知らせます（実行はしません）。
   sharedDirectories:
     - node_modules

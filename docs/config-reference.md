@@ -44,45 +44,6 @@
 | `preCommitTest` | `string` | `""` | `.githooks/pre-commit` で実行するテストコマンド。空文字ならスキップ |
 | `testWatchPaths` | `string[]` | `[]` | `preCommitTest` を発火させる対象パス。空配列なら全変更を対象 |
 
-## `deps`
-
-worktree へ共有する依存ディレクトリの所在を宣言します。リンクを張る処理そのものは Orca の `orca.yaml` の `worktree.sharedDirectories` が担い（#35）、`sfk` は `./.sfk/sfk doctor` とセッション開始フックで「未初期化・設定漏れ・食い違い」の検知のみを行います。
-
-| キー | 型 | 既定値 | 説明 |
-| --- | --- | --- | --- |
-| `sharedDirs` | `string[]` | `[]` | worktree へ共有する依存ディレクトリ（例: `["node_modules"]`）。グロブは使えないため monorepo は `apps/web/node_modules` のように列挙する。空配列なら診断そのものを省略 |
-| `manifests` | `string[]` | `[]` | 依存定義の一致判定に使うファイル（例: `["package.json", "package-lock.json"]`）。共有リンクの元と内容ハッシュを突き合わせる |
-| `cachePaths` | `string[]` | `[]` | 共有ディレクトリ配下のビルド・テストキャッシュ（例: `["node_modules/.cache"]`）。複数 worktree での競合を警告する |
-
-`sharedDirs` の一覧は `orca.yaml` の `worktree.sharedDirectories` と一致させてください。食い違っていると新しく作る worktree へ共有されないため、`doctor` が警告します。`sharedDirs` が空のときは診断そのものを省略します。
-
-プリセットの既定値は次のとおりです。
-
-| プリセット | `sharedDirs` の既定 | 理由 |
-| --- | --- | --- |
-| `nuxt` | `["node_modules"]` | gitignore 済みのディレクトリで、メインチェックアウトと共有して安全 |
-| `python` | `[]`（共有しない） | `.venv` は `pyvenv.cfg` と `bin/*` の shebang に絶対パスを埋め込み、worktree 側の `pip install` がメインの venv を書き換える。壊れたときの復旧も重いため、共有するかは PJ 判断に委ねる（`manifests` と未初期化の検知は効く） |
-| `monorepo` | `[]`（PJ ごとに列挙） | 共有対象が PJ の構成によって変わり、`sharedDirectories` はグロブを展開しないため `apps/web/node_modules` のように列挙が要る |
-
-`sharedDirs` を空のままにした PJ では D1〜D4 の検知が働きません。共有している依存ディレクトリがあるなら、必ず `sharedDirs` にも書いてください。
-
-```json
-"deps": {
-  "sharedDirs": ["node_modules"],
-  "manifests": ["package.json", "package-lock.json"],
-  "cachePaths": ["node_modules/.cache", "node_modules/.vite"]
-}
-```
-
-```yaml
-# orca.yaml（Orca が Worktree 作成時にシンボリックリンクを張る。対象は gitignore 済みのディレクトリのみ）
-worktree:
-  sharedDirectories:
-    - node_modules
-```
-
-依存が未インストールのまま作業しようとしたときは、`doctor` が `[NG]` を出して終了コードを非ゼロにし、セッション開始フックが担当エージェント向けに 1 行を加えます。いずれも検知と通知のみで、インストールやリンクの実行はしません。
-
 ## `policy`
 
 | キー | 型 | 既定値 | 説明 |

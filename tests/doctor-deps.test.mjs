@@ -9,10 +9,11 @@ import {
   briefMessage,
   diagnose,
   parseOrcaSharedDirectories,
-  resolveLinkSourceRoot,
+  resolveMainCheckout,
 } from '../scripts/doctor-deps.mjs'
 
 const KIT_ROOT = path.resolve(import.meta.dirname, '..')
+const SCRIPT = path.join(KIT_ROOT, 'scripts/doctor-deps.mjs')
 const tempDirs = []
 
 function cleanEnv(extra = {}) {
@@ -23,20 +24,35 @@ function cleanEnv(extra = {}) {
   return { ...env, ...extra }
 }
 
-/** 一時ディレクトリに擬似チェックアウトを作る。 */
-function makeCheckout(name, { deps, manifests = {}, orcaYaml } = {}) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), `sfk-deps-${name}-`))
-  tempDirs.push(dir)
-  fs.mkdirSync(path.join(dir, '.sfk'), { recursive: true })
-  if (deps !== undefined) {
-    fs.writeFileSync(path.join(dir, '.sfk/config.json'), `${JSON.stringify({ deps }, null, 2)}\n`)
-  }
-  for (const [rel, content] of Object.entries(manifests)) {
-    fs.mkdirSync(path.join(dir, path.dirname(rel)), { recursive: true })
-    fs.writeFileSync(path.join(dir, rel), content)
-  }
-  if (orcaYaml !== undefined) fs.writeFileSync(path.join(dir, 'orca.yaml'), orcaYaml)
-  return dir
+function git(args, cwd) {
+  return execFileSync('git', args, { cwd, env: cleanEnv(), encoding: 'utf8', stdio: 'pipe' })
+}
+
+const ORCA_YAML = 'worktree:\n  sharedDirectories:\n    - node_modules\n'
+
+/**
+ * メインチェックアウトと、そこから切った worktree の組を作る。
+ * @param {{ orcaYaml?: string, mainDirs?: string[], worktreeDirs?: string[] }} options
+ */
+function makeWorktreePair({ orcaYaml = ORCA_YAML, mainDirs = [], worktreeDirs = [] } = {}) {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'sfk-deps-'))
+  tempDirs.push(base)
+  const main = path.join(base, 'main')
+  fs.mkdirSync(main)
+  git(['init', '-b', 'main'], main)
+  git(['config', 'user.email', 'test@example.com'], main)
+  git(['config', 'user.name', 'Test'], main)
+  if (orcaYaml !== null) fs.writeFileSync(path.join(main, 'orca.yaml'), orcaYaml)
+  fs.writeFileSync(path.join(main, '.gitignore'), 'node_modules/\n')
+  git(['add', '-A'], main)
+  git(['commit', '-m', 'init'], main)
+
+  const worktree = path.join(base, 'wt')
+  git(['worktree', 'add', '-b', 'feature/issue35', worktree], main)
+
+  for (const rel of mainDirs) fs.mkdirSync(path.join(main, ...rel.split('/')), { recursive: true })
+  for (const rel of worktreeDirs) fs.mkdirSync(path.join(worktree, ...rel.split('/')), { recursive: true })
+  return { main, worktree }
 }
 
 function levels(findings, level) {
@@ -49,8 +65,8 @@ afterEach(() => {
   }
 })
 
-describe('parseOrcaSharedDirectories', () => {
-  it('#35 R3 D2: ブロックシーケンスの一覧を読み取る', () => {
+describe('orca.yaml の読み取り（設定の正本）', () => {
+  it('#35 R3: ブロックシーケンスの一覧を読み取る', () => {
     const yaml = [
       'scripts:',
       '  setup: |',
@@ -68,300 +84,153 @@ describe('parseOrcaSharedDirectories', () => {
     assert.deepEqual(parseOrcaSharedDirectories(yaml), ['node_modules', 'apps/web/node_modules'])
   })
 
-  it('#35 R3 D2: フロー表記の一覧を読み取る', () => {
+  it('#35 R3: フロー表記の一覧を読み取る', () => {
     const yaml = 'worktree:\n  sharedDirectories: ["node_modules", \'.venv\']\n'
     assert.deepEqual(parseOrcaSharedDirectories(yaml), ['node_modules', '.venv'])
   })
 
-  it('#35 R3 D2: 空リストは空配列、キーが無ければ null を返す', () => {
+  it('#35 R3: 空リストは空配列、キーが無ければ null を返す', () => {
     assert.deepEqual(parseOrcaSharedDirectories('worktree:\n  sharedDirectories: []\n'), [])
     assert.equal(parseOrcaSharedDirectories('worktree:\n  include:\n    - .env\n'), null)
     assert.equal(parseOrcaSharedDirectories('scripts:\n  setup: |\n    echo hi\n'), null)
   })
 
-  it('#35 R3 D2: worktree ブロックの外の同名キーは拾わない', () => {
-    const yaml = 'other:\n  sharedDirectories:\n    - wrong\n'
-    assert.equal(parseOrcaSharedDirectories(yaml), null)
+  it('#35 R3: worktree ブロックの外の同名キーは拾わない', () => {
+    assert.equal(parseOrcaSharedDirectories('other:\n  sharedDirectories:\n    - wrong\n'), null)
   })
 })
 
-describe('resolveLinkSourceRoot', () => {
-  it('#35 R3 D3: 同じ相対位置に張られたリンクからリンク元ルートを割り出す', () => {
-    const real = path.join('/main', 'repo', 'apps', 'web', 'node_modules')
-    assert.equal(resolveLinkSourceRoot(real, 'apps/web/node_modules'), path.join('/main', 'repo'))
+describe('共有元の割り出し', () => {
+  it('#35 R3: worktree ではメインチェックアウトを返し、メインでは null を返す', () => {
+    const { main, worktree } = makeWorktreePair()
+    assert.equal(fs.realpathSync(resolveMainCheckout(worktree)), fs.realpathSync(main))
+    assert.equal(resolveMainCheckout(main), null)
   })
 
-  it('#35 R3 D3: 相対位置が一致しないレイアウトでは null を返す', () => {
-    assert.equal(resolveLinkSourceRoot(path.join('/elsewhere', 'shared-modules'), 'node_modules'), null)
+  it('#35 R3: git リポジトリでなければ null を返す', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sfk-deps-nogit-'))
+    tempDirs.push(dir)
+    assert.equal(resolveMainCheckout(dir), null)
+  })
+
+  it('#35 R3: git フックから呼ばれても GIT_* 環境変数に引きずられない', () => {
+    // pre-commit・post-checkout 等から実行されると GIT_DIR / GIT_INDEX_FILE が継承され、
+    // rev-parse がフック側のリポジトリを指してしまう
+    const { main, worktree } = makeWorktreePair({ mainDirs: ['node_modules'] })
+    const saved = { GIT_DIR: process.env.GIT_DIR, GIT_INDEX_FILE: process.env.GIT_INDEX_FILE }
+    process.env.GIT_DIR = path.join(KIT_ROOT, '.git')
+    process.env.GIT_INDEX_FILE = path.join(KIT_ROOT, '.git/index')
+    try {
+      assert.equal(fs.realpathSync(resolveMainCheckout(worktree)), fs.realpathSync(main))
+      assert.equal(levels(diagnose(worktree), 'NG').length, 1)
+    }
+    finally {
+      for (const [key, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[key]
+        else process.env[key] = value
+      }
+    }
   })
 })
 
-describe('diagnose', () => {
-  it('#35 R3: deps.sharedDirs が未設定なら診断を省略する', () => {
-    const root = makeCheckout('empty', { deps: { sharedDirs: [], manifests: [], cachePaths: [] } })
-    const findings = diagnose(root)
-    assert.equal(findings.length, 1)
-    assert.equal(findings[0].level, 'OK')
-    assert.match(findings[0].message, /未設定/)
-  })
-
-  it('#35 R3 D1: 依存ディレクトリが無ければ NG を出す', () => {
-    const root = makeCheckout('d1', { deps: { sharedDirs: ['node_modules'] } })
-    const ng = levels(diagnose(root), 'NG')
+describe('D1: 依存が未インストールであることの検知', () => {
+  it('#35 R3 D1: 共有元にあって worktree に無ければ NG を出す', () => {
+    const { worktree } = makeWorktreePair({ mainDirs: ['node_modules'] })
+    const ng = levels(diagnose(worktree), 'NG')
     assert.equal(ng.length, 1)
     assert.match(ng[0].message, /揃っていません/)
-    assert.match(ng[0].message, /node_modules/)
+    assert.deepEqual(ng[0].missing, ['node_modules'])
   })
 
-  it('#35 R3 D1: 壊れたシンボリックリンクも未インストールとして扱う', () => {
-    const root = makeCheckout('d1-broken', { deps: { sharedDirs: ['node_modules'] } })
-    fs.symlinkSync(path.join(root, 'does-not-exist'), path.join(root, 'node_modules'))
-    const ng = levels(diagnose(root), 'NG')
-    assert.equal(ng.length, 1)
-    assert.match(ng[0].message, /node_modules/)
+  it('#35 R3 D1: worktree にも実体があれば OK を出す', () => {
+    const { worktree } = makeWorktreePair({ mainDirs: ['node_modules'], worktreeDirs: ['node_modules'] })
+    const findings = diagnose(worktree)
+    assert.equal(levels(findings, 'NG').length, 0)
+    assert.match(findings[0].message, /揃っています/)
   })
 
-  it('#35 R3 D1: 実体のディレクトリがあれば NG を出さない', () => {
-    const root = makeCheckout('d1-ok', { deps: { sharedDirs: ['node_modules'] } })
-    fs.mkdirSync(path.join(root, 'node_modules'))
-    assert.equal(levels(diagnose(root), 'NG').length, 0)
+  it('#35 R3 D1: シンボリックリンクで共有されていれば OK を出す', () => {
+    const { main, worktree } = makeWorktreePair({ mainDirs: ['node_modules'] })
+    fs.symlinkSync(path.join(main, 'node_modules'), path.join(worktree, 'node_modules'))
+    assert.equal(levels(diagnose(worktree), 'NG').length, 0)
   })
 
-  it('#35 R3 D2: orca.yaml に worktree.sharedDirectories が無ければ警告する', () => {
-    const root = makeCheckout('d2-missing', {
-      deps: { sharedDirs: ['node_modules'] },
-      orcaYaml: 'scripts:\n  setup: |\n    bash .sfk/sync.sh\n',
+  it('#35 R3 D1: 壊れたシンボリックリンクは未初期化として扱う', () => {
+    const { worktree } = makeWorktreePair({ mainDirs: ['node_modules'] })
+    fs.symlinkSync(path.join(worktree, 'does-not-exist'), path.join(worktree, 'node_modules'))
+    assert.equal(levels(diagnose(worktree), 'NG').length, 1)
+  })
+
+  it('#35 R3 D1: 共有元に無いディレクトリは PJ が使っていないものとして対象外にする', () => {
+    // テンプレートは全プリセット共通で node_modules を配るため、使わない PJ で誤検知しないこと
+    const { worktree } = makeWorktreePair({ mainDirs: [] })
+    assert.deepEqual(diagnose(worktree), [])
+  })
+
+  it('#35 R3 D1: メインチェックアウトでは判定しない', () => {
+    const { main } = makeWorktreePair({ mainDirs: [] })
+    assert.deepEqual(diagnose(main), [])
+  })
+
+  it('#35 R3 D1: 複数のディレクトリのうち足りないものだけを挙げる', () => {
+    const yaml = 'worktree:\n  sharedDirectories:\n    - node_modules\n    - apps/web/node_modules\n'
+    const { worktree } = makeWorktreePair({
+      orcaYaml: yaml,
+      mainDirs: ['node_modules', 'apps/web/node_modules'],
+      worktreeDirs: ['node_modules'],
     })
-    fs.mkdirSync(path.join(root, 'node_modules'))
-    const warns = levels(diagnose(root), 'WARN')
-    assert.equal(warns.length, 1)
-    assert.match(warns[0].message, /worktree\.sharedDirectories がありません/)
+    const ng = levels(diagnose(worktree), 'NG')
+    assert.deepEqual(ng[0].missing, ['apps/web/node_modules'])
   })
 
-  it('#35 R3 D2: 一覧に含まれていない sharedDirs を警告する', () => {
-    const root = makeCheckout('d2-uncovered', {
-      deps: { sharedDirs: ['node_modules', 'apps/web/node_modules'] },
-      orcaYaml: 'worktree:\n  sharedDirectories:\n    - node_modules\n',
-    })
-    fs.mkdirSync(path.join(root, 'node_modules'))
-    fs.mkdirSync(path.join(root, 'apps/web/node_modules'), { recursive: true })
-    const warns = levels(diagnose(root), 'WARN')
-    assert.equal(warns.length, 1)
-    assert.match(warns[0].message, /apps\/web\/node_modules/)
-  })
-
-  it('#35 R3 D2: 網羅していれば OK を出す', () => {
-    const root = makeCheckout('d2-ok', {
-      deps: { sharedDirs: ['node_modules'] },
-      orcaYaml: 'worktree:\n  sharedDirectories:\n    - node_modules\n',
-    })
-    fs.mkdirSync(path.join(root, 'node_modules'))
-    assert.equal(levels(diagnose(root), 'WARN').length, 0)
-    assert.ok(levels(diagnose(root), 'OK').some(f => /網羅/.test(f.message)))
-  })
-
-  it('#35 R3 D2: orca.yaml が無い PJ では判定しない', () => {
-    const root = makeCheckout('d2-absent', { deps: { sharedDirs: ['node_modules'] } })
-    fs.mkdirSync(path.join(root, 'node_modules'))
-    assert.equal(levels(diagnose(root), 'WARN').length, 0)
-  })
-
-  it('#35 R3 D3: リンク元と依存定義が食い違えば警告する', () => {
-    const source = makeCheckout('d3-src', { manifests: { 'package.json': '{"name":"a"}\n' } })
-    fs.mkdirSync(path.join(source, 'node_modules'))
-    const root = makeCheckout('d3-wt', {
-      deps: { sharedDirs: ['node_modules'], manifests: ['package.json'] },
-      manifests: { 'package.json': '{"name":"b"}\n' },
-    })
-    fs.symlinkSync(path.join(source, 'node_modules'), path.join(root, 'node_modules'))
-    const warns = levels(diagnose(root), 'WARN')
-    assert.equal(warns.length, 1)
-    assert.match(warns[0].message, /食い違って/)
-    assert.match(warns[0].message, /package\.json/)
-  })
-
-  it('#35 R3 D3: 依存定義が一致していれば OK を出す', () => {
-    const source = makeCheckout('d3-src-ok', { manifests: { 'package.json': '{"name":"a"}\n' } })
-    fs.mkdirSync(path.join(source, 'node_modules'))
-    const root = makeCheckout('d3-wt-ok', {
-      deps: { sharedDirs: ['node_modules'], manifests: ['package.json'] },
-      manifests: { 'package.json': '{"name":"a"}\n' },
-    })
-    fs.symlinkSync(path.join(source, 'node_modules'), path.join(root, 'node_modules'))
-    assert.equal(levels(diagnose(root), 'WARN').length, 0)
-    assert.ok(levels(diagnose(root), 'OK').some(f => /一致/.test(f.message)))
-  })
-
-  it('#35 R3 D3: 実体のディレクトリ（リンクでない）なら判定しない', () => {
-    const root = makeCheckout('d3-real', {
-      deps: { sharedDirs: ['node_modules'], manifests: ['package.json'] },
-      manifests: { 'package.json': '{"name":"b"}\n' },
-    })
-    fs.mkdirSync(path.join(root, 'node_modules'))
-    const findings = diagnose(root)
-    assert.equal(levels(findings, 'WARN').length, 0)
-    assert.ok(!findings.some(f => /一致/.test(f.message)))
-  })
-
-  it('#35 R3 D4: 共有リンク配下のキャッシュを警告する', () => {
-    const source = makeCheckout('d4-src')
-    fs.mkdirSync(path.join(source, 'node_modules/.cache'), { recursive: true })
-    const root = makeCheckout('d4-wt', {
-      deps: { sharedDirs: ['node_modules'], cachePaths: ['node_modules/.cache', '.nuxt'] },
-    })
-    fs.symlinkSync(path.join(source, 'node_modules'), path.join(root, 'node_modules'))
-    fs.mkdirSync(path.join(root, '.nuxt'))
-    const warns = levels(diagnose(root), 'WARN')
-    assert.equal(warns.length, 1)
-    assert.match(warns[0].message, /node_modules\/\.cache/)
-    // 共有ディレクトリの外（.nuxt）は worktree ごとに独立するため対象外
-    assert.ok(!/\.nuxt/.test(warns[0].message))
-  })
-
-  it('#35 R3 D4: キャッシュが無ければ警告しない', () => {
-    const source = makeCheckout('d4-src-ok')
-    fs.mkdirSync(path.join(source, 'node_modules'), { recursive: true })
-    const root = makeCheckout('d4-wt-ok', {
-      deps: { sharedDirs: ['node_modules'], cachePaths: ['node_modules/.cache'] },
-    })
-    fs.symlinkSync(path.join(source, 'node_modules'), path.join(root, 'node_modules'))
-    assert.equal(levels(diagnose(root), 'WARN').length, 0)
+  it('#35 R3: orca.yaml が無い・空リスト・PJ ルート外のパスでは判定しない', () => {
+    assert.deepEqual(diagnose(makeWorktreePair({ orcaYaml: null, mainDirs: ['node_modules'] }).worktree), [])
+    assert.deepEqual(
+      diagnose(makeWorktreePair({ orcaYaml: 'worktree:\n  sharedDirectories: []\n', mainDirs: ['node_modules'] }).worktree),
+      [],
+    )
+    assert.deepEqual(
+      diagnose(makeWorktreePair({
+        orcaYaml: 'worktree:\n  sharedDirectories:\n    - ../outside\n    - /abs/node_modules\n',
+        mainDirs: ['node_modules'],
+      }).worktree),
+      [],
+    )
   })
 })
 
-describe('briefMessage', () => {
-  it('#35 R4: 未初期化ならテストの不備と取り違えないよう促す 1 行を返す', () => {
-    const message = briefMessage([{ level: 'NG', code: 'D1', missing: ['node_modules'], message: 'ここは表示用の文章' }])
+describe('R4: エージェント向けの 1 行', () => {
+  it('#35 R4: 未初期化ならテストの不備と取り違えないよう促す', () => {
+    const message = briefMessage([{ level: 'NG', code: 'D1', missing: ['node_modules'], message: '表示用の文章' }])
     assert.match(message, /初期化が未了/)
     assert.match(message, /node_modules/)
     assert.match(message, /テストを直そうとせず/)
   })
 
   it('#35 R4: 未初期化でなければ空文字列を返す', () => {
-    assert.equal(briefMessage([{ level: 'WARN', message: 'x' }]), '')
+    assert.equal(briefMessage([{ level: 'OK', message: 'x' }]), '')
     assert.equal(briefMessage([{ level: 'NG', code: 'D1', missing: [], message: 'x' }]), '')
   })
 })
 
 describe('CLI', () => {
+  function run(root, args = []) {
+    return execFileSync('node', [SCRIPT, ...args], { env: cleanEnv({ SFK_PROJECT_ROOT: root }), encoding: 'utf8' })
+  }
+
   it('#35 R3: 通常モードは LEVEL\\tメッセージ を 1 行ずつ出力する', () => {
-    const root = makeCheckout('cli', { deps: { sharedDirs: ['node_modules'] } })
-    const out = execFileSync('node', [path.join(KIT_ROOT, 'scripts/doctor-deps.mjs')], {
-      env: cleanEnv({ SFK_PROJECT_ROOT: root }),
-      encoding: 'utf8',
-    })
-    const lines = out.trimEnd().split('\n')
-    assert.equal(lines.length, 1)
-    const [level, message] = lines[0].split('\t')
+    const { worktree } = makeWorktreePair({ mainDirs: ['node_modules'] })
+    const [level, message] = run(worktree).trimEnd().split('\t')
     assert.equal(level, 'NG')
     assert.match(message, /node_modules/)
   })
 
-  it('#35 R4: --brief は未初期化のときだけ 1 行を出力し、常に終了コード 0 を返す', () => {
-    const missing = makeCheckout('cli-brief', { deps: { sharedDirs: ['node_modules'] } })
-    const out = execFileSync('node', [path.join(KIT_ROOT, 'scripts/doctor-deps.mjs'), '--brief'], {
-      env: cleanEnv({ SFK_PROJECT_ROOT: missing }),
-      encoding: 'utf8',
-    })
-    assert.match(out, /初期化が未了/)
+  it('#35 R4: --brief は未初期化のときだけ 1 行を出力する', () => {
+    const missing = makeWorktreePair({ mainDirs: ['node_modules'] })
+    assert.match(run(missing.worktree, ['--brief']), /初期化が未了/)
 
-    const ok = makeCheckout('cli-brief-ok', { deps: { sharedDirs: ['node_modules'] } })
-    fs.mkdirSync(path.join(ok, 'node_modules'))
-    const quiet = execFileSync('node', [path.join(KIT_ROOT, 'scripts/doctor-deps.mjs'), '--brief'], {
-      env: cleanEnv({ SFK_PROJECT_ROOT: ok }),
-      encoding: 'utf8',
-    })
-    assert.equal(quiet, '')
-  })
-})
-
-describe('配布テンプレート', () => {
-  it('#35 R1: orca.yaml テンプレートが worktree.sharedDirectories を含んで配られる', () => {
-    const yaml = fs.readFileSync(path.join(KIT_ROOT, 'templates/orca/orca.yaml'), 'utf8')
-    const shared = parseOrcaSharedDirectories(yaml)
-    assert.notEqual(shared, null, 'worktree.sharedDirectories が無い')
-    assert.ok(shared.includes('node_modules'), 'node_modules が共有対象に無い')
-    // 既存の初期化（ハーネス展開）を壊していないこと
-    assert.match(yaml, /setupAgentStartupPolicy:\s*wait-for-setup/)
-    assert.match(yaml, /bash \.sfk\/sync\.sh/)
-  })
-
-  it('#35 R1/R2: orca.yaml テンプレートの共有対象が、いずれかのプリセットの deps.sharedDirs と対応する', () => {
-    const shared = parseOrcaSharedDirectories(
-      fs.readFileSync(path.join(KIT_ROOT, 'templates/orca/orca.yaml'), 'utf8'),
-    )
-    const presetDirs = new Set()
-    for (const name of ['nuxt', 'python', 'monorepo']) {
-      const preset = JSON.parse(fs.readFileSync(path.join(KIT_ROOT, `templates/sfk/presets/${name}.json`), 'utf8'))
-      for (const dir of preset.deps.sharedDirs) presetDirs.add(dir)
-    }
-    for (const dir of shared) {
-      assert.ok(presetDirs.has(dir), `orca.yaml が共有する ${dir} に対応するプリセットの deps.sharedDirs が無い`)
-    }
-  })
-
-  it('#35 R2: DEFAULT_CONFIG の deps は 3 キーすべてが空配列', async () => {
-    const { DEFAULT_CONFIG } = await import('../scripts/config.mjs')
-    assert.deepEqual(DEFAULT_CONFIG.deps, { sharedDirs: [], manifests: [], cachePaths: [] })
-  })
-
-  it('#35 R2: テンプレートと全プリセットが deps の 3 キーを持つ', () => {
-    const files = [
-      'templates/sfk/config.json',
-      'templates/sfk/presets/nuxt.json',
-      'templates/sfk/presets/python.json',
-      'templates/sfk/presets/monorepo.json',
-    ]
-    for (const rel of files) {
-      const cfg = JSON.parse(fs.readFileSync(path.join(KIT_ROOT, rel), 'utf8'))
-      assert.ok(cfg.deps, `${rel} に deps が無い`)
-      for (const key of ['sharedDirs', 'manifests', 'cachePaths']) {
-        assert.ok(Array.isArray(cfg.deps[key]), `${rel} の deps.${key} が配列でない`)
-      }
-    }
-  })
-
-  it('#35 R2: プリセットごとの deps 既定値が仕様どおり', () => {
-    const read = name => JSON.parse(fs.readFileSync(path.join(KIT_ROOT, `templates/sfk/presets/${name}.json`), 'utf8')).deps
-    const nuxt = read('nuxt')
-    assert.deepEqual(nuxt.sharedDirs, ['node_modules'])
-    assert.deepEqual(nuxt.manifests, ['package.json', 'package-lock.json'])
-    assert.ok(nuxt.cachePaths.every(c => c.startsWith('node_modules/')), 'cachePaths が共有ディレクトリ配下でない')
-
-    // python の .venv は絶対パスを埋め込むため既定では共有しない（検知だけ効かせる）
-    const python = read('python')
-    assert.deepEqual(python.sharedDirs, [])
-    assert.ok(python.manifests.includes('pyproject.toml'))
-
-    // monorepo は共有対象を PJ ごとに列挙する前提のため既定は空
-    const monorepo = read('monorepo')
-    assert.deepEqual(monorepo.sharedDirs, [])
-    assert.ok(monorepo.manifests.includes('package.json'))
-  })
-
-  it('#35 R2: 既定テンプレート（config.json）は共有対象を持たない', () => {
-    const cfg = JSON.parse(fs.readFileSync(path.join(KIT_ROOT, 'templates/sfk/config.json'), 'utf8'))
-    assert.deepEqual(cfg.deps.sharedDirs, [])
-  })
-})
-
-describe('診断の取りこぼし防止', () => {
-  it('#35 R3 D3: リンク元を割り出せないときは「一致」と報告しない', () => {
-    const store = fs.mkdtempSync(path.join(os.tmpdir(), 'sfk-deps-store-'))
-    tempDirs.push(store)
-    fs.mkdirSync(path.join(store, 'shared-modules'))
-    const root = makeCheckout('d3-unresolvable', {
-      deps: { sharedDirs: ['node_modules'], manifests: ['package.json'] },
-      manifests: { 'package.json': '{"name":"a"}\n' },
-    })
-    // <リンク元>/<同じ相対パス> ではない場所（中央ストア）へのリンク
-    fs.symlinkSync(path.join(store, 'shared-modules'), path.join(root, 'node_modules'))
-    const findings = diagnose(root)
-    // 判定できなかったことを警告として知らせ、「一致」とは報告しない
-    const warns = levels(findings, 'WARN')
-    assert.equal(warns.length, 1)
-    assert.match(warns[0].message, /割り出せないため/)
-    assert.ok(!findings.some(f => /一致しています/.test(f.message)), '比較していないのに一致と報告している')
+    const ok = makeWorktreePair({ mainDirs: ['node_modules'], worktreeDirs: ['node_modules'] })
+    assert.equal(run(ok.worktree, ['--brief']), '')
   })
 
   it('#35 R3/R4: パスに空白や非 ASCII が含まれても直接実行の診断が働く', () => {
@@ -372,14 +241,10 @@ describe('診断の取りこぼし防止', () => {
     for (const name of ['doctor-deps.mjs', 'config.mjs']) {
       fs.copyFileSync(path.join(KIT_ROOT, 'scripts', name), path.join(scriptDir, name))
     }
-    const root = makeCheckout('path-quirks', { deps: { sharedDirs: ['node_modules'] } })
+    const { worktree } = makeWorktreePair({ mainDirs: ['node_modules'] })
     const script = path.join(scriptDir, 'doctor-deps.mjs')
-
-    const out = execFileSync('node', [script], { env: cleanEnv({ SFK_PROJECT_ROOT: root }), encoding: 'utf8' })
+    const out = execFileSync('node', [script], { env: cleanEnv({ SFK_PROJECT_ROOT: worktree }), encoding: 'utf8' })
     assert.match(out, /^NG\t/, '空白・非 ASCII を含むパスから実行すると診断が消える')
-
-    const brief = execFileSync('node', [script, '--brief'], { env: cleanEnv({ SFK_PROJECT_ROOT: root }), encoding: 'utf8' })
-    assert.match(brief, /初期化が未了/)
   })
 })
 
@@ -393,148 +258,39 @@ describe('sfk doctor との統合', () => {
   }
 
   it('#35 R3 D1: 依存が未インストールなら [NG] を出して非ゼロ終了する', () => {
-    const root = makeCheckout('doctor-ng', {
-      deps: { sharedDirs: ['node_modules'] },
-      orcaYaml: 'worktree:\n  sharedDirectories:\n    - node_modules\n',
-    })
-    const { status, stdout } = runDoctor(root)
+    const { worktree } = makeWorktreePair({ mainDirs: ['node_modules'] })
+    const { status, stdout } = runDoctor(worktree)
     assert.match(stdout, /\[NG\] {3}依存ディレクトリが揃っていません/)
     assert.notEqual(status, 0, '[NG] なのに終了コードが 0')
   })
 
-  it('#35 R3: 依存が揃っていれば [OK] を出して終了コード 0 を返す', () => {
-    const root = makeCheckout('doctor-ok', {
-      deps: { sharedDirs: ['node_modules'] },
-      orcaYaml: 'worktree:\n  sharedDirectories:\n    - node_modules\n',
-    })
-    fs.mkdirSync(path.join(root, 'node_modules'))
-    const { status, stdout } = runDoctor(root)
+  it('#35 R3 D1: 依存が揃っていれば [OK] を出して終了コード 0 を返す', () => {
+    const { worktree } = makeWorktreePair({ mainDirs: ['node_modules'], worktreeDirs: ['node_modules'] })
+    const { status, stdout } = runDoctor(worktree)
     assert.match(stdout, /\[OK\] {3}依存ディレクトリは揃っています/)
     assert.equal(status, 0)
   })
 
   it('#35 R5: 依存以外の [NG]（壊れた設定 JSON）も非ゼロ終了する', () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sfk-deps-broken-'))
-    tempDirs.push(root)
-    fs.mkdirSync(path.join(root, '.sfk'), { recursive: true })
-    fs.writeFileSync(path.join(root, '.sfk/config.json'), '{ "deps": ')
-    const { status, stdout, stderr } = runDoctor(root)
+    const { worktree } = makeWorktreePair()
+    fs.mkdirSync(path.join(worktree, '.sfk'), { recursive: true })
+    fs.writeFileSync(path.join(worktree, '.sfk/config.json'), '{ "git": ')
+    const { status, stdout, stderr } = runDoctor(worktree)
     assert.match(stdout, /\[NG\] {3}\.sfk\/config\.json の JSON が壊れています/)
     assert.notEqual(status, 0, '[NG] なのに終了コードが 0')
-    // まとめの 1 行は原因に依らない文であること（依存固有の案内を出さない）
+    // まとめの 1 行は原因に依らない文であること
     assert.ok(!/初期化/.test(stderr), 'NG の原因と無関係な案内が出ている')
   })
-
-  it('#35 R3 D2: orca.yaml の設定漏れは [WARN] にとどめ、終了コードは 0 のまま', () => {
-    const root = makeCheckout('doctor-warn', {
-      deps: { sharedDirs: ['node_modules'] },
-      orcaYaml: 'scripts:\n  setup: |\n    bash .sfk/sync.sh\n',
-    })
-    fs.mkdirSync(path.join(root, 'node_modules'))
-    const { status, stdout } = runDoctor(root)
-    assert.match(stdout, /\[WARN\] orca\.yaml に worktree\.sharedDirectories がありません/)
-    assert.equal(status, 0)
-  })
 })
 
-describe('設定の書き間違いと取りこぼし', () => {
-  it('#35 R3: deps.sharedDirs が配列でなければ無言で終わらず警告する', () => {
-    const root = makeCheckout('bad-type', { deps: { sharedDirs: 'node_modules' } })
-    const findings = diagnose(root)
-    const warns = levels(findings, 'WARN')
-    assert.equal(warns.length, 1)
-    assert.match(warns[0].message, /配列で書いてください/)
-    // 「診断対象なし」と取り違えさせない
-    assert.ok(!findings.some(f => /診断対象なし/.test(f.message)))
-  })
-
-  it('#35 R3: 要素が文字列でなければ警告する', () => {
-    const root = makeCheckout('bad-elem', { deps: { sharedDirs: ['node_modules', 42] } })
-    const warns = levels(diagnose(root), 'WARN')
-    assert.equal(warns.length, 1)
-    assert.match(warns[0].message, /文字列で書いてください/)
-  })
-
-  it('#35 R3: PJ ルートの外を指すパスは使わず警告する', () => {
-    const root = makeCheckout('escape', { deps: { sharedDirs: ['../shared/node_modules', '/abs/node_modules'] } })
-    const warns = levels(diagnose(root), 'WARN')
-    assert.equal(warns.length, 2)
-    assert.ok(warns.some(w => /\.\. や \.git は使えません/.test(w.message)))
-    assert.ok(warns.some(w => /絶対パス/.test(w.message)))
-  })
-
-  it('#35 R3: CLI でも設定の書き間違いが 1 行として出る', () => {
-    const root = makeCheckout('bad-type-cli', { deps: { sharedDirs: 'node_modules' } })
-    const out = execFileSync('node', [path.join(KIT_ROOT, 'scripts/doctor-deps.mjs')], {
-      env: cleanEnv({ SFK_PROJECT_ROOT: root }),
-      encoding: 'utf8',
-    })
-    assert.match(out, /^WARN\t/)
-  })
-
-  it('#35 R3 D4: 実体のディレクトリ配下のキャッシュは警告しない（worktree ごとに独立するため）', () => {
-    const root = makeCheckout('d4-real', {
-      deps: { sharedDirs: ['node_modules'], cachePaths: ['node_modules/.cache'] },
-    })
-    fs.mkdirSync(path.join(root, 'node_modules/.cache'), { recursive: true })
-    assert.equal(levels(diagnose(root), 'WARN').length, 0)
-  })
-
-  it('#35 R3 D3: 一部のリンクだけ割り出せたときも「一致」とは報告しない', () => {
-    const store = fs.mkdtempSync(path.join(os.tmpdir(), 'sfk-deps-store2-'))
-    tempDirs.push(store)
-    fs.mkdirSync(path.join(store, 'shared-modules'))
-    const source = makeCheckout('d3-partial-src', { manifests: { 'package.json': '{"name":"a"}\n' } })
-    fs.mkdirSync(path.join(source, 'apps/web/node_modules'), { recursive: true })
-    const root = makeCheckout('d3-partial-wt', {
-      deps: { sharedDirs: ['node_modules', 'apps/web/node_modules'], manifests: ['package.json'] },
-      manifests: { 'package.json': '{"name":"a"}\n' },
-    })
-    fs.mkdirSync(path.join(root, 'apps/web'), { recursive: true })
-    fs.symlinkSync(path.join(store, 'shared-modules'), path.join(root, 'node_modules'))
-    fs.symlinkSync(path.join(source, 'apps/web/node_modules'), path.join(root, 'apps/web/node_modules'))
-    const findings = diagnose(root)
-    assert.ok(!findings.some(f => /一致しています/.test(f.message)), '割り出せないリンクを伏せて一致と報告している')
-    assert.ok(levels(findings, 'WARN').some(f => /割り出せないため/.test(f.message)))
-  })
-})
-
-describe('判定不能と不一致の切り分け', () => {
-  it('#35 R3: deps ブロック自体が配列・文字列でも「診断対象なし」にしない', () => {
-    for (const bad of ['node_modules', ['node_modules'], 42]) {
-      const root = makeCheckout('deps-not-object', { deps: bad })
-      const findings = diagnose(root)
-      const warns = levels(findings, 'WARN')
-      assert.equal(warns.length, 1, `deps=${JSON.stringify(bad)} で警告が出ていない`)
-      assert.match(warns[0].message, /オブジェクトで書いてください/)
-      assert.ok(!findings.some(f => /診断対象なし/.test(f.message)), '書き間違いが「診断対象なし」に見えている')
-    }
-  })
-
-  it('#35 R3 D3: リンク元にマニフェストが無いだけなら「不一致」ではなく「判定できない」と報告する', () => {
-    const store = fs.mkdtempSync(path.join(os.tmpdir(), 'sfk-deps-store3-'))
-    tempDirs.push(store)
-    // サフィックスは一致するが、依存定義を持たない中央ストア
-    fs.mkdirSync(path.join(store, 'node_modules'))
-    const root = makeCheckout('d3-no-source-manifest', {
-      deps: { sharedDirs: ['node_modules'], manifests: ['package.json'] },
-      manifests: { 'package.json': '{"name":"a"}\n' },
-    })
-    fs.symlinkSync(path.join(store, 'node_modules'), path.join(root, 'node_modules'))
-    const findings = diagnose(root)
-    const warns = levels(findings, 'WARN')
-    assert.equal(warns.length, 1)
-    assert.match(warns[0].message, /割り出せないため/)
-    assert.ok(!/食い違って/.test(warns[0].message), '原因と違う案内（依存が変わった）になっている')
-  })
-
-  it('#35 R3 D3: 双方にマニフェストが無ければ警告しない', () => {
-    const source = makeCheckout('d3-none-src')
-    fs.mkdirSync(path.join(source, 'node_modules'))
-    const root = makeCheckout('d3-none-wt', {
-      deps: { sharedDirs: ['node_modules'], manifests: ['package.json'] },
-    })
-    fs.symlinkSync(path.join(source, 'node_modules'), path.join(root, 'node_modules'))
-    assert.equal(levels(diagnose(root), 'WARN').length, 0)
+describe('配布テンプレート', () => {
+  it('#35 R1: orca.yaml テンプレートが worktree.sharedDirectories を含んで配られる', () => {
+    const yaml = fs.readFileSync(path.join(KIT_ROOT, 'templates/orca/orca.yaml'), 'utf8')
+    const shared = parseOrcaSharedDirectories(yaml)
+    assert.notEqual(shared, null, 'worktree.sharedDirectories が無い')
+    assert.ok(shared.includes('node_modules'), 'node_modules が共有対象に無い')
+    // 既存の初期化（ハーネス展開）を壊していないこと
+    assert.match(yaml, /setupAgentStartupPolicy:\s*wait-for-setup/)
+    assert.match(yaml, /bash \.sfk\/sync\.sh/)
   })
 })
