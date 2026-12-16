@@ -148,7 +148,7 @@ describe('Claude Code フック契約', () => {
     }
   })
 
-  it('pre-write が protectedPathsAllow の例外を allow し、protectedPaths: [] でガードを止める', () => {
+  it('pre-write が protectedPathsAllow の例外を allow し、protectedPaths: [] でもガードを止めない（#47 R2）', () => {
     const allowRepo = makeTempRepo('feature/issue10', {
       config: { policy: { protectedPathsAllow: ['orca.yaml'] } },
     })
@@ -166,7 +166,7 @@ describe('Claude Code フック契約', () => {
     const offOut = runDispatch('claude', 'pre-write', {
       tool_input: { file_path: path.join(offRepo, '.githooks/pre-commit') },
     }, { cwd: offRepo })
-    assert.equal(offOut.trim(), '')
+    assert.equal(JSON.parse(offOut).hookSpecificOutput.permissionDecision, 'deny')
   })
 
   it('pre-bash がシェル経由の sfk 管理ファイル改ざんを deny し、読み取りや .sfk/config.json 編集を allow する', () => {

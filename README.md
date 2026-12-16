@@ -52,7 +52,7 @@ curl -fsSL https://raw.githubusercontent.com/yuriAlrar/software-factory-kit/main
 
 ## sfk 管理ファイルの保護（AI の書き込み禁止）
 
-`.sfk/kit/`・`.sfk/{sync.sh,run-hook.sh,sfk}`・`.githooks/`・`.agents/`・`orca.yaml`・`.claude/settings.json`・`.claude/agents/` などの sfk 管理ファイルは、**AI エージェントからの書き込みを禁止し、読み取りは許可**します（**`.sfk/config.json` は PJ 固有設定の更新用に例外として書き込み許可**）。Claude Code では `PreToolUse` フック・`permissions.deny`・`sandbox.filesystem.denyWrite` の 3 層、AGY では `PreToolUse` フック（ファイル編集＋シェルコマンド改ざん検知）および任意のグローバル権限スニペット（`templates/agents/permissions-snippet.json`）で止めます。対象の調整は `.sfk/config.json` の `policy.protectedPaths` / `policy.protectedPathsAllow` で行います。詳細は [アーキテクチャ設計 §4](docs/architecture.md) を参照してください。
+`.sfk/kit/`・`.sfk/{sync.sh,run-hook.sh,sfk}`・`.githooks/`・`.agents/`・`orca.yaml`・`.claude/settings.json`・`.claude/agents/` などの sfk 管理ファイルは、**AI エージェントからの書き込みを禁止し、読み取りは許可**します（**`.sfk/config.json` は PJ 固有設定の更新用に例外として書き込み許可**）。Claude Code では `PreToolUse` フック・`permissions.deny`・`sandbox.filesystem.denyWrite` の 3 層、AGY では `PreToolUse` フック（ファイル編集＋シェルコマンド改ざん検知）および任意のグローバル権限スニペット（`templates/agents/permissions-snippet.json`）で止めます。対象の調整は `.sfk/config.json` の `policy.protectedPaths`（既定に追加）/ `policy.protectedPathsAllow`（例外）で行い、実効の保護対象は `./.sfk/sfk status` で確認できます。詳細は [アーキテクチャ設計 §4](docs/architecture.md) を参照してください。
 
 ## ローカル補助 CLI（`.sfk/sfk`）
 

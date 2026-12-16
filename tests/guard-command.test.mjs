@@ -52,8 +52,7 @@ EOF`
     assert.equal(judgeCommand('rm custom-secret/key.txt', customCfg).decision, 'deny')
     assert.equal(judgeCommand('rm orca.yaml', customCfg).decision, 'allow')
 
-    const disabledCfg = { projectRoot: '/repo', protectedPaths: [], allowPaths: [], manifestPaths: [] }
-    assert.equal(judgeCommand('rm .claude/CLAUDE.md', disabledCfg).decision, 'allow')
+    // #47 R1: 追加は既定に足される。loadProtectionConfig 経由の検証は tests/protected-paths.test.mjs
   })
 
   it('#21 R2: git rm --cached は許可し、作業ツリーを消す git rm は拒否する', () => {

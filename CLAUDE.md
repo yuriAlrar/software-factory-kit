@@ -60,6 +60,7 @@ find . -name '*.json' -not -path './.git/*' -not -path './.sfk/*' -exec sh -c 'j
   2. `scripts/policy/guard-command.mjs`（`DEFAULT_PROTECTED_PATHS`）
   3. `templates/claude/settings.json`（`sandbox.filesystem.denyWrite` と `permissions.deny`）
   4. `templates/agents/permissions-snippet.json`（`permissions.deny`）
+- **ガードの高速パス**: Node の判定本体を省く高速パス（例 `guard-sfk-command.sh`）は、判定本体の正規化（`//`・`/./`・引用符の連結・先頭 `./` の除去など）より狭くしない。本体が拒否しうるコマンドは必ず本体へ通す。
 - **実行権限**: 新規追加した `.sh`・`bin/sfk`・`templates/sfk/{sfk,run-hook.sh}`・`templates/githooks/*`・`scripts/**/*.mjs` には `chmod +x` を付与する。
 - **テストの隔離**: テストでは一時ディレクトリと `SFK_LOCAL_SOURCE` / `SFK_CACHE_DIR` / `SFK_OFFLINE` を使い、開発者の `$HOME/.cache` や実 GitHub ネットワークに依存させない。親プロセスの `GIT_*` 環境変数も除去する。
 - **SHA-256 リポジトリ**: 本リポジトリは Git SHA-256 オブジェクト形式のため、GitHub Actions では `actions/checkout@v4` を直接本リポジトリへ使わず、`git init --object-format=sha256` または `archive/<ref>.tar.gz` 取得を使う。
