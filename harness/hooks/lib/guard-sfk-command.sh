@@ -14,18 +14,31 @@ command="${1:-}"
 
 cd "${SFK_PROJECT_ROOT:-.}" || exit 0
 
-# 高速パス: 既定の保護パスの断片がコマンドに無く、かつ policy.protectedPaths の追加分も無いときだけ Node 起動をスキップする。
-# 追加分があるときは、判定本体が正規化（//・/./・引用符連結など）して拒否しうるコマンドを取りこぼさないよう、必ず本体を走らせる。
+# 高速パス: 次のどれにも当たらないときだけ Node の判定本体を省く（判定本体の正規化より狭くしない）。
+#   - 既定の保護パスの断片がコマンドにある
+#   - policy.protectedPaths の追加分がある（判定本体が // や /./・引用符連結を正規化して拒否しうるため必ず通す）
+#   - コマンドに cd / pushd / popd が語として含まれる（引用符・バックスラッシュを外した形で見る。作業ディレクトリの移動を判定本体が解決するため）
+#   - 始まりの作業ディレクトリ（フック入力の cwd）がリポジトリのルートでない
 DEFAULT_HINT_RE='(\.sfk|\.claude|\.agents|\.githooks|\.worktreeinclude|orca\.yaml|\.vscode/tasks\.json|\.github/workflows/sfk-policy\.yml)'
-if ! printf '%s' "$command" | grep -Eq "$DEFAULT_HINT_RE"; then
-  [ -n "$(sfk_config_list '.policy.protectedPaths')" ] || exit 0
+MOVE_RE='(^|[^[:alnum:]_])(cd|pushd|popd)([^[:alnum:]_]|$)'
+needs_guard=0
+if printf '%s' "$command" | grep -Eq "$DEFAULT_HINT_RE"; then
+  needs_guard=1
+elif [ -n "$(sfk_config_list '.policy.protectedPaths')" ]; then
+  needs_guard=1
+elif printf '%s' "$command" | tr -d '\\\047\042' | grep -Eq "$MOVE_RE"; then
+  needs_guard=1
+elif [ -n "${SFK_HOOK_CWD:-}" ]; then
+  hook_cwd_phys=$(cd "$SFK_HOOK_CWD" 2>/dev/null && pwd -P || true)
+  [ "$hook_cwd_phys" = "$(pwd -P)" ] || needs_guard=1
 fi
+[ "$needs_guard" -eq 1 ] || exit 0
 
 sfk_ensure_node || exit 0
 guard_script="${SFK_KIT_DIR}/scripts/policy/guard-command.mjs"
 [ -f "$guard_script" ] || exit 0
 
-reason=$(SFK_PROJECT_ROOT="${SFK_PROJECT_ROOT:-$(pwd -P)}" node "$guard_script" "$command" 2>/dev/null)
+reason=$(SFK_PROJECT_ROOT="${SFK_PROJECT_ROOT:-$(pwd -P)}" SFK_HOOK_CWD="${SFK_HOOK_CWD:-}" node "$guard_script" "$command" 2>/dev/null)
 status=$?
 if [ "$status" -ne 0 ] && [ -n "$reason" ]; then
   printf '%s' "$reason"
