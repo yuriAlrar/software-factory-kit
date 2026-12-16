@@ -93,7 +93,7 @@ git diff            # 差分を確認してコミット
 
 `.sfk/kit/`・`.sfk/{sync.sh,run-hook.sh,sfk}`・`.githooks/`・`.agents/`・`orca.yaml`・`.claude/settings.json` などは、AI エージェントからの書き込みを禁止しています（読み取りはすべて可能。人間の編集は制限しません）。
 
-- **`.sfk/config.json` は既定で編集許可**しています（PJ 固有コマンド・ブランチ・ポリシーの調整と即時反映のため）。`.sfk/config.json` も禁止したい場合は `policy.protectedPaths` に追加してください。
+- **`.sfk/config.json` は既定で編集許可**しています（PJ 固有コマンド・ブランチ・ポリシーの調整と即時反映のため）。`.sfk/config.json` も禁止したい場合は `policy.protectedPaths` に `".sfk/config.json"` を足すだけでかまいません（既定の保護は保たれます）。実効の保護対象は `./.sfk/sfk status` で確認できます。
 - エージェントが Bash / `run_command` から保護ファイルを直接書き換える操作は、Claude Code では `sandbox.filesystem.denyWrite`＋フック、AGY では `PreToolUse` フック（`guard-sfk-command.sh`）でブロックされます。
 - AGY のグローバル設定（`~/.gemini/antigravity-cli/settings.json`）でツール権限レベルの上乗せ保護を行いたい場合は、`.sfk/kit/templates/agents/permissions-snippet.json` を取り込めます。
 - 対象の一覧と層構成は [アーキテクチャ設計 §4](architecture.md) を参照してください。

@@ -51,8 +51,8 @@
 | `maintainedSpecs` | `string[]` | `[]` | `specsDir` 配下で書き込み・保守を許可する仕様書名の一覧。空ならすべての仕様書は issue 本文のみに書く |
 | `cochangeRules` | `Array<{ name, paths, specs }>` | `[]` | 対象パス変更時に同時更新を要求する保守仕様書ルール（`{name}` プレースホルダ対応） |
 | `retiredPaths` | `Array<{ prefix?, pattern?, keep?, reason }>` | `history.md` 禁止 | 書き込みを禁止する廃止パスルール |
-| `protectedPaths` | `string[]` | sfk 管理ファイル一式（`.sfk/config.json` を除く） | AI エージェントからの書き込みを禁止するパス。末尾 `/` はディレクトリ前方一致、それ以外は完全一致またはその配下。**キーを書くと既定値を置き換える**（`[]` にするとガード無効） |
-| `protectedPathsAllow` | `string[]` | `[]` | `protectedPaths` の例外（エージェントに編集させたいファイル。例: `["orca.yaml"]`） |
+| `protectedPaths` | `string[]` | `[]`（追加なし。既定の保護パス＝sfk 管理ファイル一式（`.sfk/config.json` を除く）はキットが常に持つ） | **既定の保護パスに追加する**、AI エージェントからの書き込みを禁止するパス（既定を置き換えない）。末尾 `/` はディレクトリ前方一致、それ以外は完全一致またはその配下。`[]` は追加なしの意味で、ガードは無効にならない |
+| `protectedPathsAllow` | `string[]` | `[]` | 既定・追加の保護パスの例外（エージェントに編集させたいファイル。例: `["orca.yaml"]`） |
 | `customCommitChecks` | `Array<string \| { name?, command, whenPaths? }>` | `[]` | `commit-msg` 時に追加実行する PJ 固有チェックコマンド |
 | `customPrChecks` | `Array<string \| { name?, command, whenPaths? }>` | `[]` | CI の `check-pr` 時に追加実行する PJ 固有チェックコマンド |
 
@@ -60,10 +60,14 @@
 
 既定では `.sfk/kit/`・`.sfk/.cache/`・`.sfk/{sync.sh,run-hook.sh,sfk,.manifest,.last-deploy}`・`.githooks/`・`.agents/`・`.worktreeinclude`・`orca.yaml`・`.vscode/tasks.json`・`.claude/settings.json`・`.claude/settings.local.json`・`.claude/CLAUDE.md`・`.claude/agents/`・`.claude/skills/harness-issues/`・`.github/workflows/sfk-policy.yml` への書き込みを禁止します（読み取りおよび `.sfk/config.json` の編集は既定で許可。人間の編集も制限しません）。詳細は [アーキテクチャ設計 §4](architecture.md) を参照してください。
 
+`protectedPaths` には、既定に**足したい**パスだけを書きます（既定は書き写さない。キットが管理ファイルを足したときも自動で追従します）。`protectedPaths: []` は追加なしの意味で、書き込みガードを無効にしません（既定の保護と `.sfk/.manifest` 記載ファイルの保護は常に効きます）。既定の一部を緩めたいときは `protectedPathsAllow` を使います。
+
 ```json
-"protectedPaths": [".sfk/kit/", ".githooks/", ".agents/", "orca.yaml"],
+"protectedPaths": [".sfk/config.json", "shared/vendor/"],
 "protectedPathsAllow": ["orca.yaml"]
 ```
+
+実効の保護対象（既定 + 追加 − 例外 + 同期ファイル）は `./.sfk/sfk status` の末尾「保護パス」で確かめられます。既定と重複する要素や `protectedPaths: []` は `./.sfk/sfk doctor` が `[WARN]` で知らせます。
 
 ### `customCommitChecks` / `customPrChecks` の設定例
 

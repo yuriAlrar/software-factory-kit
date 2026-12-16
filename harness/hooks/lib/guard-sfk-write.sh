@@ -18,13 +18,8 @@ cd "${SFK_PROJECT_ROOT:-.}" || exit 0
 relative=$(sfk_relative_path "$file") || exit 0
 [ -z "$relative" ] && exit 0
 
-# policy.protectedPaths が設定されていればそれを使う（空配列ならガード無効）
-if sfk_config_has '.policy.protectedPaths'; then
-  protected=$(sfk_config_list '.policy.protectedPaths')
-else
-  protected=$(sfk_default_protected_paths)
-fi
-[ -z "$protected" ] && exit 0
+# 既定の保護パスに policy.protectedPaths の追加分を足したものを保護対象にする
+protected=$(sfk_effective_protected_paths)
 
 # policy.protectedPathsAllow に当たるパスは保護対象から外す
 allowed=$(sfk_config_list '.policy.protectedPathsAllow')
@@ -34,7 +29,7 @@ fi
 
 matched=$(sfk_path_in_list "$relative" "$protected" || true)
 
-# .sfk/.manifest に記録された自動同期ファイルも動的に保護（protectedPaths が有効なときのみ）
+# .sfk/.manifest に記録された自動同期ファイルも動的に保護
 if [ -z "$matched" ] && [ -f ".sfk/.manifest" ]; then
   if grep -Fxq "$relative" ".sfk/.manifest" 2>/dev/null; then
     matched=".sfk/.manifest"

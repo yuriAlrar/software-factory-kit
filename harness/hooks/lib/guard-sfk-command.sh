@@ -14,18 +14,11 @@ command="${1:-}"
 
 cd "${SFK_PROJECT_ROOT:-.}" || exit 0
 
-# policy.protectedPaths が明示的に空配列ならガード無効（高速パス）
-has_custom=0
-if sfk_config_has '.policy.protectedPaths'; then
-  has_custom=1
-  protected=$(sfk_config_list '.policy.protectedPaths')
-  [ -z "$protected" ] && exit 0
-fi
-
-# 既定保護パスの場合、保護パス名の断片もリダイレクト/変更系語も無ければ Node 起動をスキップする高速パス
-if [ "$has_custom" -eq 0 ]; then
-  DEFAULT_HINT_RE='(\.sfk|\.claude|\.agents|\.githooks|\.worktreeinclude|orca\.yaml|\.vscode/tasks\.json|\.github/workflows/sfk-policy\.yml)'
-  printf '%s' "$command" | grep -Eq "$DEFAULT_HINT_RE" || exit 0
+# 高速パス: 既定の保護パスの断片がコマンドに無く、かつ policy.protectedPaths の追加分も無いときだけ Node 起動をスキップする。
+# 追加分があるときは、判定本体が正規化（//・/./・引用符連結など）して拒否しうるコマンドを取りこぼさないよう、必ず本体を走らせる。
+DEFAULT_HINT_RE='(\.sfk|\.claude|\.agents|\.githooks|\.worktreeinclude|orca\.yaml|\.vscode/tasks\.json|\.github/workflows/sfk-policy\.yml)'
+if ! printf '%s' "$command" | grep -Eq "$DEFAULT_HINT_RE"; then
+  [ -n "$(sfk_config_list '.policy.protectedPaths')" ] || exit 0
 fi
 
 sfk_ensure_node || exit 0

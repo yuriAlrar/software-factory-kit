@@ -12,7 +12,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { loadConfig, resolveProjectRoot } from '../config.mjs'
+import { resolveProjectRoot } from '../config.mjs'
 
 /** common.sh の sfk_default_protected_paths と一致する既定の保護パス一覧 */
 export const DEFAULT_PROTECTED_PATHS = Object.freeze([
@@ -52,24 +52,23 @@ export function loadProtectionConfig(projectRoot = resolveProjectRoot()) {
       raw = {}
     }
   }
-  const hasCustom = raw?.policy && Object.prototype.hasOwnProperty.call(raw.policy, 'protectedPaths') && raw.policy.protectedPaths !== null
-  const protectedPaths = hasCustom
-    ? (Array.isArray(raw.policy.protectedPaths) ? raw.policy.protectedPaths.filter(x => typeof x === 'string') : [])
-    : [...DEFAULT_PROTECTED_PATHS]
+  // 既定の保護パスに policy.protectedPaths の追加分（文字列かつ空でない要素）を足す
+  const extra = Array.isArray(raw?.policy?.protectedPaths)
+    ? raw.policy.protectedPaths.filter(x => typeof x === 'string' && x !== '')
+    : []
+  const protectedPaths = [...DEFAULT_PROTECTED_PATHS, ...extra]
 
-  const cfg = loadConfig(projectRoot)
-  const allowPaths = Array.isArray(cfg?.policy?.protectedPathsAllow)
-    ? cfg.policy.protectedPathsAllow.filter(x => typeof x === 'string')
+  // JSON が壊れていても落とさないよう、loadConfig を使わず上で読んだ raw から取る
+  const allowPaths = Array.isArray(raw?.policy?.protectedPathsAllow)
+    ? raw.policy.protectedPathsAllow.filter(x => typeof x === 'string' && x !== '')
     : []
 
   const manifestPaths = []
-  if (protectedPaths.length > 0) {
-    const manifestFile = path.join(projectRoot, '.sfk/.manifest')
-    if (fs.existsSync(manifestFile)) {
-      for (const line of fs.readFileSync(manifestFile, 'utf8').split(/\r?\n/)) {
-        const trimmed = line.trim()
-        if (trimmed) manifestPaths.push(trimmed)
-      }
+  const manifestFile = path.join(projectRoot, '.sfk/.manifest')
+  if (fs.existsSync(manifestFile)) {
+    for (const line of fs.readFileSync(manifestFile, 'utf8').split(/\r?\n/)) {
+      const trimmed = line.trim()
+      if (trimmed) manifestPaths.push(trimmed)
     }
   }
 
@@ -106,7 +105,7 @@ export function matchPathList(relative, list) {
   if (!relative || !Array.isArray(list) || list.length === 0) return null
   for (const rawEntry of list) {
     if (!rawEntry) continue
-    const entry = rawEntry.replace(/^\.\//, '')
+    const entry = rawEntry.replace(/^(\.\/)+/, '')
     if (entry.endsWith('/')) {
       const dirNoSlash = entry.slice(0, -1)
       if (relative === dirNoSlash || relative.startsWith(entry)) return rawEntry
@@ -133,7 +132,7 @@ export function findProtectedMatch(rawPath, config, { includeAncestors = false }
   if (includeAncestors) {
     const prefix = `${rel}/`
     for (const rawEntry of config.protectedPaths) {
-      const entry = rawEntry.replace(/^\.\//, '')
+      const entry = rawEntry.replace(/^(\.\/)+/, '')
       if (entry.startsWith(prefix)) return rawEntry
     }
     for (const m of config.manifestPaths) {

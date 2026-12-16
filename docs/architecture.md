@@ -43,11 +43,11 @@
 
 - **既定の保護対象**（`harness/hooks/lib/common.sh` の `sfk_default_protected_paths`）: `.sfk/kit/`、`.sfk/.cache/`、`.sfk/{sync.sh,run-hook.sh,sfk,.manifest,.last-deploy}`、`.githooks/`、`.agents/`、`.worktreeinclude`、`orca.yaml`、`.vscode/tasks.json`、`.claude/{settings.json,settings.local.json,CLAUDE.md}`、`.claude/agents/`、`.claude/skills/harness-issues/`、`.github/workflows/sfk-policy.yml`（加えて `.sfk/.manifest` 記載ファイルも動的保護）。
 - **既定で編集を許可する例外**: **`.sfk/config.json`**（PJ 固有設定の更新と即時反映のため）、ルート `CLAUDE.md`、`docs/agents/*.md`、`.github/ISSUE_TEMPLATE/`、PJ 固有スキル。
-- PJ 側で `.sfk/config.json` の `policy.protectedPaths` / `policy.protectedPathsAllow` により上書き・例外指定ができます（`.sfk/config.json` 自体も閉じたい場合は `policy.protectedPaths` に追加可能）。
+- PJ 側で `.sfk/config.json` の `policy.protectedPaths` / `policy.protectedPathsAllow` により、既定への追加・例外指定ができます（既定は置き換わらない。`.sfk/config.json` 自体も閉じたい場合は `policy.protectedPaths` に足すだけでよい）。実効の保護対象は `./.sfk/sfk status` で確認できます。
 
 | 層 | 止められる経路 | 対象ツール | 無効化の条件 |
 | --- | --- | --- | --- |
-| **1. `PreToolUse` フック（`guard-sfk-write.sh` / `guard-sfk-command.sh`）** | ファイル編集ツール（`Write` / `Edit` / `write_file` / `edit_file`）およびシェルコマンド経由の書き換え（リダイレクト・`sed -i`・`rm`・`mv`・`cp`・インラインスクリプト等） | Claude Code・AGY | `.sfk/config.json` の設定、または `jq` / キット未展開時はフェイルオープン |
+| **1. `PreToolUse` フック（`guard-sfk-write.sh` / `guard-sfk-command.sh`）** | ファイル編集ツール（`Write` / `Edit` / `write_file` / `edit_file`）およびシェルコマンド経由の書き換え（リダイレクト・`sed -i`・`rm`・`mv`・`cp`・インラインスクリプト等） | Claude Code・AGY | `jq` / キット未展開時はフェイルオープン（設定で全面無効にはできない） |
 | **2. `permissions.deny`（`Edit(...)` / `Write(...)` / `write_file(...)`）** | ファイル編集ツール（フックより前段、ツール単位の宣言的拒否） | Claude Code（リポジトリの `.claude/settings.json`）・AGY（任意でグローバル設定に `templates/agents/permissions-snippet.json` を追加） | 設定ファイルを書き換えない限り有効 |
 | **3. `sandbox.filesystem.denyWrite`** | シェル経由の書き換えを OS レベル（macOS Seatbelt / Linux bubblewrap）で拒否 | Claude Code | `sandbox.enabled: false` にしない限り有効 |
 

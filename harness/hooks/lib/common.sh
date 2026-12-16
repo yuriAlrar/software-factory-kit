@@ -138,17 +138,18 @@ sfk_config_has() {
 }
 
 # 引数 $1: jq 式。.sfk/config.json の文字列配列を 1 行 1 要素で出力する（無ければ無出力）。
+# 式の値が配列でないとき（オブジェクト・文字列など）は 0 件として扱う。
 sfk_config_list() {
   local expr="$1"
   local cfg="${SFK_PROJECT_ROOT:-.}/.sfk/config.json"
   [ -f "$cfg" ] || return 0
   command -v jq >/dev/null 2>&1 || return 0
-  jq -r "($expr)[]? | select(type == \"string\")" "$cfg" 2>/dev/null || true
+  jq -r "(($expr) | if type == \"array\" then . else [] end)[] | select(type == \"string\" and . != \"\")" "$cfg" 2>/dev/null || true
 }
 
 # sfk が管理するファイル（ハーネスのシムと自動同期ファイル）の既定の保護パス。
 # .sfk/config.json（PJ 固有設定）および .sfk/.last-passed-tests（pre-commit キャッシュ）は除外し、編集を許可する。
-# .sfk/config.json の policy.protectedPaths を設定するとこの一覧を置き換える。
+# .sfk/config.json の policy.protectedPaths に書いた要素はこの一覧に追加される（置き換えない）。
 sfk_default_protected_paths() {
   cat <<'EOF'
 .sfk/kit/
@@ -183,7 +184,7 @@ sfk_path_in_list() {
   local entry
   while IFS= read -r entry; do
     [ -z "$entry" ] && continue
-    entry="${entry#./}"
+    entry=$(sfk_normalize_entry "$entry")
     case "$entry" in
       */)
         if [ "$relative" != "${relative#"$entry"}" ]; then
@@ -200,4 +201,20 @@ sfk_path_in_list() {
     esac
   done <<< "$list"
   return 1
+}
+
+# 要素の先頭の ./ を（繰り返しあれば全部）取り除いた文字列を出力する。末尾の / は取り除かない。
+sfk_normalize_entry() {
+  local entry="$1"
+  while [ "$entry" != "${entry#./}" ]; do
+    entry="${entry#./}"
+  done
+  printf '%s' "$entry"
+}
+
+# 実効の保護パス（既定 + policy.protectedPaths の追加分）を 1 行 1 要素で出力する。
+# 例外（protectedPathsAllow）と .sfk/.manifest は含めない（呼び出し側で扱う）。
+sfk_effective_protected_paths() {
+  sfk_default_protected_paths
+  sfk_config_list '.policy.protectedPaths'
 }

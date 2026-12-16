@@ -13,6 +13,121 @@ fi
 export SFK_PROJECT_ROOT="$PROJECT_ROOT"
 export SFK_KIT_DIR="$KIT_DIR"
 
+# 既定の保護パス一覧・設定読み取り・パス照合（書き込みガードと同じ実装を共有する）
+# shellcheck source=../harness/hooks/lib/common.sh
+. "${KIT_DIR}/harness/hooks/lib/common.sh"
+
+# 既定の保護パスを正規化して 1 行 1 要素（各行末が改行）で出力する
+default_protected_norms() {
+  local line
+  while IFS= read -r line; do
+    [ -z "$line" ] && continue
+    printf '%s\n' "$(sfk_normalize_entry "$line")"
+  done <<< "$(sfk_default_protected_paths)"
+}
+
+# 実効の保護対象（既定 + 追加 − 例外 + 同期ファイル）を表示する（status 用）
+print_protected_paths() {
+  if ! command -v jq >/dev/null 2>&1; then
+    echo "保護パス:     確認できません（jq が見つかりません）"
+    return 0
+  fi
+  local defaults additions allows
+  defaults=$(sfk_default_protected_paths)
+  additions=$(sfk_config_list '.policy.protectedPaths')
+  allows=$(sfk_config_list '.policy.protectedPathsAllow')
+
+  # 例外に当たる要素か（末尾 / と先頭 ./ を外したパスを例外の一覧に照らす）
+  is_allowed_entry() {
+    local p
+    p=$(sfk_normalize_entry "$1")
+    p="${p%/}"
+    [ -z "$allows" ] && return 1
+    sfk_path_in_list "$p" "$allows" >/dev/null || sfk_path_in_list "${p}/" "$allows" >/dev/null
+  }
+
+  local -a eff_def=() eff_add=() eff_allow=()
+  local line norm n
+  local default_norms
+  default_norms=$(default_protected_norms)
+  while IFS= read -r line; do
+    [ -z "$line" ] && continue
+    if ! is_allowed_entry "$line"; then
+      eff_def+=("$line")
+    fi
+  done <<< "$defaults"
+
+  local added_norms=$'\n'
+  while IFS= read -r line; do
+    [ -z "$line" ] && continue
+    norm=$(sfk_normalize_entry "$line")
+    [ -z "$norm" ] && continue
+    if printf '%s' "$default_norms" | grep -Fxq -- "$norm"; then continue; fi
+    case "$added_norms" in *$'\n'"$norm"$'\n'*) continue ;; esac
+    added_norms="${added_norms}${norm}"$'\n'
+    if ! is_allowed_entry "$line"; then
+      eff_add+=("$line")
+    fi
+  done <<< "$additions"
+
+  local allow_norms=$'\n'
+  while IFS= read -r line; do
+    [ -z "$line" ] && continue
+    norm=$(sfk_normalize_entry "$line")
+    case "$allow_norms" in *$'\n'"$norm"$'\n'*) continue ;; esac
+    allow_norms="${allow_norms}${norm}"$'\n'
+    eff_allow+=("$line")
+  done <<< "$allows"
+
+  echo "保護パス:     既定 ${#eff_def[@]} 件 + 追加 ${#eff_add[@]} 件、例外 ${#eff_allow[@]} 件"
+  for line in ${eff_def[@]+"${eff_def[@]}"}; do echo "  [既定] ${line}"; done
+  for line in ${eff_add[@]+"${eff_add[@]}"}; do echo "  [追加] ${line}"; done
+  for line in ${eff_allow[@]+"${eff_allow[@]}"}; do echo "  [例外] ${line}"; done
+  if [ -f "${PROJECT_ROOT}/.sfk/.manifest" ]; then
+    n=$(grep -c '[^[:space:]]' "${PROJECT_ROOT}/.sfk/.manifest" 2>/dev/null || true)
+    echo "  [同期] .sfk/.manifest に記録された ${n:-0} 件"
+  fi
+}
+
+# doctor 用: policy.protectedPaths の移行判定（jq・正常な config.json があるときだけ呼ぶ）
+check_protected_paths_config() {
+  local cfg="${PROJECT_ROOT}/.sfk/config.json"
+  local kind
+  kind=$(jq -r '.policy.protectedPaths | type' "$cfg" 2>/dev/null || true)
+  [ "$kind" = "array" ] || return 0
+  local total
+  total=$(jq -r '.policy.protectedPaths | length' "$cfg" 2>/dev/null || echo 0)
+  if [ "$total" = "0" ]; then
+    echo "  [WARN] policy.protectedPaths: [] は以前と違い、書き込みガードを無効にしません（既定の保護パスが効きます）。追加が無いならキーごと消してかまいません"
+    warn=$((warn + 1))
+    return 0
+  fi
+  local entries default_norms line norm
+  entries=$(sfk_config_list '.policy.protectedPaths')
+  [ -z "$entries" ] && return 0
+  default_norms=$(default_protected_norms)
+  local -a dups=()
+  local count=0
+  while IFS= read -r line; do
+    [ -z "$line" ] && continue
+    count=$((count + 1))
+    norm=$(sfk_normalize_entry "$line")
+    if printf '%s' "$default_norms" | grep -Fxq -- "$norm"; then
+      dups+=("$line")
+    fi
+  done <<< "$entries"
+  if [ "${#dups[@]}" -gt 0 ]; then
+    echo "  [WARN] policy.protectedPaths に既定の保護パスと重複する要素があります（${#dups[@]} 件）。既定はキットが自動で保護するため、追加分だけに減らせます:"
+    for line in "${dups[@]}"; do
+      echo "         - ${line}"
+    done
+    warn=$((warn + 1))
+  else
+    echo "  [OK]   policy.protectedPaths は追加分だけです（${count} 件）"
+    ok=$((ok + 1))
+  fi
+}
+
 # node を探すだけで、見つからなくても終了しない（診断など、無くても続けたい処理用）
 try_node() {
   if command -v node >/dev/null 2>&1; then
@@ -113,6 +228,7 @@ case "$cmd" in
         echo "テンプレート: 最新"
       fi
     fi
+    print_protected_paths
     ;;
   doctor)
     echo "=== sfk doctor ==="
@@ -175,6 +291,7 @@ case "$cmd" in
       if jq empty "${PROJECT_ROOT}/.sfk/config.json" 2>/dev/null; then
         echo "  [OK]   .sfk/config.json の JSON 構文"
         ok=$((ok + 1))
+        check_protected_paths_config
       else
         echo "  [NG]   .sfk/config.json の JSON が壊れています"
         warn=$((warn + 1))
