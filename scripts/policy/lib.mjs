@@ -251,6 +251,8 @@ export function mentionsIssue(text, issue) {
 /**
  * PR の本文が、GitHub のクローズキーワード（close / closes / closed / fix / fixes / fixed / resolve / resolves / resolved）付きで issue を指しているか。
  * 大文字小文字は問わない。キーワードのあとの `:` も認める（`Closes: #N`）。
+ * 本文を Markdown として読まないので、HTML コメントや行内コードの中の `Closes #N` も書いた扱いになる。
+ * `owner/repo#N`（ほかのリポジトリの書き方）と、キーワードでない語（`Closing #N` など）は拾わない。
  * @param {string} text
  * @param {number} issue
  */

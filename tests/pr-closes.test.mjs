@@ -128,10 +128,10 @@ function repoWith(originHead) {
   return fixtures.get(originHead)
 }
 
-function checkPr(fixture, { baseRef = 'main', body, defaultBranch } = {}) {
+function checkPr(fixture, { baseRef = 'main', headRef = 'feature/issue12', body, defaultBranch } = {}) {
   const bodyFile = path.join(fs.mkdtempSync(path.join(fixture.base, 'body-')), 'body.md')
   fs.writeFileSync(bodyFile, body)
-  const args = [CHECK_PR, '--base-ref', baseRef, '--head-ref', 'feature/issue12', '--base', fixture.baseSha, '--head', fixture.headSha, '--body-file', bodyFile]
+  const args = [CHECK_PR, '--base-ref', baseRef, '--head-ref', headRef, '--base', fixture.baseSha, '--head', fixture.headSha, '--body-file', bodyFile]
   if (defaultBranch !== undefined) args.push('--default-branch', defaultBranch)
   const result = spawnSync('node', args, { cwd: fixture.repo, env: { ...fixture.env, SFK_PROJECT_ROOT: fixture.repo }, encoding: 'utf8' })
   return { status: result.status, stdout: result.stdout, stderr: result.stderr }
@@ -170,6 +170,21 @@ describe('#55 R3 check-pr.mjs（CI の policy ジョブ）', () => {
     const result = checkPr(fixture, { baseRef: 'staging', body: 'issue: #12\n', defaultBranch: 'main' })
     assert.equal(result.status, 0, result.stdout + result.stderr)
     assert.doesNotMatch(result.stdout, /Closes #12/)
+  })
+  it('#55 R3 --default-branch と origin/HEAD が食い違うときは --default-branch で決める', () => {
+    const fixture = repoWith(true) // origin/HEAD → origin/main
+    const toOriginHead = checkPr(fixture, { baseRef: 'main', body: 'issue: #12\n', defaultBranch: 'develop' })
+    assert.equal(toOriginHead.status, 0, toOriginHead.stdout + toOriginHead.stderr)
+    assert.doesNotMatch(toOriginHead.stdout, /Closes #12/)
+    const toExplicit = checkPr(fixture, { baseRef: 'develop', body: 'issue: #12\n', defaultBranch: 'develop' })
+    assert.equal(toExplicit.status, 0, toExplicit.stdout + toExplicit.stderr)
+    assert.match(toExplicit.stdout, /::warning::デフォルトブランチ（develop）宛ての PR の本文に「Closes #12」がありません/)
+  })
+  it('#55 R3 リリース PR（staging → main）には警告しない', () => {
+    const fixture = repoWith(true)
+    const result = checkPr(fixture, { baseRef: 'main', headRef: 'staging', body: 'リリース\n', defaultBranch: 'main' })
+    assert.equal(result.status, 0, result.stdout + result.stderr)
+    assert.doesNotMatch(result.stdout, /::warning::/)
   })
   it('#55 R5 Refs #12 を明示すれば警告しない', () => {
     const fixture = repoWith(true)
