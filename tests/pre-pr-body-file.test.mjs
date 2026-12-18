@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -183,5 +183,61 @@ describe('#63 R2: --body-file のファイルを開けないときは「読め�
       assert.equal(res.decision, 'deny', c)
       assert.match(res.reason, /本文のファイル .* を読めません/, c)
     }
+  })
+})
+
+describe('#63 R1: 引数の語分けが、どんな入力でも時間内に終わる', () => {
+  const PRE_PR = path.join(KIT_ROOT, 'harness/hooks/lib/pre-pr.sh')
+  const utf8 = process.platform === 'darwin' ? 'en_US.UTF-8' : 'C.UTF-8'
+
+  it('#63 R1: UTF-8 のロケールで不正なバイト（\\xff・\\xed\\xa0\\x80）があっても止まらず、その後ろの --body-file まで読む', () => {
+    for (const bytes of ['\\377', '\\355\\240\\200']) {
+      // 不正なバイトは JSON を通らないので、pre-pr.sh にじかに渡す
+      const script = `c=$(printf 'gh pr create --title t --body x${bytes}y"z${bytes}" --body-file "$TMPDIR/no-such-body.md"'); exec bash "$0" "$c"`
+      const res = spawnSync('bash', ['-c', script, PRE_PR], {
+        cwd: repo,
+        env: cleanEnv({ SFK_PROJECT_ROOT: repo, LC_ALL: utf8, ...hookEnv }),
+        encoding: 'utf8',
+        timeout: 10000,
+      })
+      assert.equal(res.error, undefined, `時間内に終わらない: ${bytes}`)
+      assert.equal(res.status, 1, bytes)
+      assert.match(res.stdout, /本文のファイル .* を読めません/, bytes)
+    }
+  })
+
+  // pre-bash の上限（30 秒）より短い時間で終わらなければ失敗にする。
+  // 全件テストを並列に流して遅くなっても誤って落ちないよう、1 回ごとの上限で見る
+  // （直す前は特別な文字の数×長さで遅くなり、80K 文字では単独でも 1 分を超えていた）
+  function claudeWithin(command, timeout) {
+    const res = spawnSync('bash', [DISPATCH, 'claude', 'pre-bash'], {
+      cwd: repo,
+      env: cleanEnv({ SFK_PROJECT_ROOT: repo, CLAUDE_PROJECT_DIR: repo, ...hookEnv }),
+      input: JSON.stringify({ tool_input: { command } }),
+      encoding: 'utf8',
+      timeout,
+    })
+    assert.equal(res.error, undefined, `${timeout}ms 以内に終わらない`)
+    if (res.stdout.trim() === '') return { decision: 'allow', reason: '' }
+    const h = JSON.parse(res.stdout).hookSpecificOutput
+    return { decision: h.permissionDecision, reason: h.permissionDecisionReason || '' }
+  }
+
+  const lines = []
+  for (let i = 0; i < 3000; i++) lines.push(`line ${i} (a) $x foo "bar" baz`)
+
+  it('#63 R1: 各行に (a) と $x を含む 80K 文字の本文を --body "$(cat <<EOF …)" で渡しても時間内に判定し、後ろの --body-file まで読む', () => {
+    const body = `"$(cat <<'EOF'\n${lines.join('\n')}\nEOF\n)"`
+    assert.ok(body.length > 80000)
+    // 本文に #63 は無いので、通るのは後ろの --body-file を読めたとき
+    assert.deepEqual(claudeWithin(`${PR} --body ${body} --body-file "$TMPDIR/pr-body.md"`, 25000), { decision: 'allow', reason: '' })
+  })
+
+  it('#63 R1: 二重引用符の中にじかに書いた 80K 文字の本文でも時間内に判定し、後ろの --body-file まで読む', () => {
+    const quoted = `"issue: #63\n${lines.join('\n').replaceAll('"', '\\"')}"`
+    assert.ok(quoted.length > 80000)
+    const res = claudeWithin(`${PR} --body ${quoted} --body-file "$TMPDIR/no-such-body.md"`, 25000)
+    assert.equal(res.decision, 'deny')
+    assert.match(res.reason, /本文のファイル .* を読めません/)
   })
 })
