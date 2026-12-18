@@ -57,16 +57,34 @@ export function pathWithGh(gh) {
   return `${gh.dir}${path.delimiter}${process.env.PATH}`
 }
 
-/** gh を含まない PATH（git・node・jq と /bin・/usr/bin だけ） */
-export function pathWithoutGh() {
+/**
+ * gh だけを隠した PATH。
+ * 標準のコマンド置き場（既定 /bin・/usr/bin）から gh 以外をすべて一時ディレクトリへリンクして使う。
+ * gh が /usr/bin にある環境（ubuntu の runner）でも、bash・coreutils は見えたままにするため。
+ * systemDirs は、gh が標準の置き場にある状態を手元で再現するためのもの。
+ */
+export function pathWithoutGh(systemDirs = ['/bin', '/usr/bin']) {
   const dir = makeTempDir('sfk-cfg-nogh-')
+  const link = (name, target) => {
+    if (name === 'gh') return
+    const dest = path.join(dir, name)
+    if (!fs.existsSync(dest) && !isDanglingLink(dest)) fs.symlinkSync(target, dest)
+  }
   for (const name of ['git', 'jq']) {
     const real = which(name)
-    if (real) fs.symlinkSync(real, path.join(dir, name))
+    if (real) link(name, real)
   }
-  fs.symlinkSync(process.execPath, path.join(dir, 'node'))
-  const parts = [dir, '/bin', '/usr/bin'].filter(p => !fs.existsSync(path.join(p, 'gh')) || p === dir)
-  return parts.join(path.delimiter)
+  link('node', process.execPath)
+  for (const sys of systemDirs) {
+    let names = []
+    try { names = fs.readdirSync(sys) } catch { continue }
+    for (const name of names) link(name, path.join(sys, name))
+  }
+  return dir
+}
+
+function isDanglingLink(p) {
+  try { fs.lstatSync(p); return true } catch { return false }
 }
 
 /**

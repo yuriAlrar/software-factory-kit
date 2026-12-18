@@ -1,14 +1,17 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { describe, it } from 'node:test'
 
 import { cleanEnv, fakeGhDir, makeRepo, pathWithGh, pathWithoutGh, SFK_BIN } from './helpers/doctor-config.mjs'
 
 // #4 bin/sfk doctor を丸ごと流す結合の形（重いため tests/doctor-config.test.mjs から分け、並列に流す）。
 
+const BASH = ['/bin/bash', '/usr/bin/bash'].find(p => existsSync(p)) ?? 'bash'
+
 describe('#4 R8 doctor から使う（フェイルオープン）', () => {
   function doctor(repo, env) {
-    const r = spawnSync('bash', [SFK_BIN, 'doctor'], { cwd: repo, env: cleanEnv({ SFK_PROJECT_ROOT: repo, ...env }), encoding: 'utf8' })
+    const r = spawnSync(BASH, [SFK_BIN, 'doctor'], { cwd: repo, env: cleanEnv({ SFK_PROJECT_ROOT: repo, ...env }), encoding: 'utf8' })
     return { out: r.stdout, code: r.status }
   }
 
