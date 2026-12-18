@@ -20,6 +20,8 @@ concurrency:
 
 jobs:
   tag:
+    # フォークでは動かさない（版付けは sfk 本体だけ）
+    if: github.repository == 'yuriAlrar/software-factory-kit'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

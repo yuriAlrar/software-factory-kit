@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { after, before, describe, it } from 'node:test'
-import { cleanup, git, mkTmp } from './helpers/version.mjs'
+import { cleanup, git, mkTmp, sleepMs } from './helpers/version.mjs'
 import { copyDir, installProject, lastDeploy, makeKitCopy, runSync, versionLine } from './helpers/version-sync.mjs'
 
 after(cleanup)
@@ -32,7 +32,7 @@ describe('#73 R6 SFK_LOCAL_SOURCE の版（HEAD を指す版のタグ）', () =>
     const before1 = lastDeploy(repo).split('\n')
     assert.equal(before1[1], 'version=unknown')
     git(kit, ['tag', 'v0.4.0'])
-    execWait(1100)
+    sleepMs(1100)
     sync(repo)
     const after1 = lastDeploy(repo).split('\n')
     assert.equal(after1[1], 'version=v0.4.0')
@@ -49,7 +49,7 @@ describe('#73 R6 SFK_LOCAL_SOURCE の版（HEAD を指す版のタグ）', () =>
     assert.equal(versionLine(repo), 'v0.4.0')
     const b = lastDeploy(repo).split('\n')
     git(kit, ['tag', '-d', 'v0.4.0'])
-    execWait(1100)
+    sleepMs(1100)
     sync(repo)
     const a = lastDeploy(repo).split('\n')
     assert.equal(a[1], 'version=unknown')
@@ -57,11 +57,3 @@ describe('#73 R6 SFK_LOCAL_SOURCE の版（HEAD を指す版のタグ）', () =>
     assert.equal(a[2], b[2])
   })
 })
-
-function execWait(ms) {
-  const end = Date.now() + ms
-  while (Date.now() < end) {
-    /* busy wait を避け、Atomics で眠る */
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Math.min(100, end - Date.now()))
-  }
-}

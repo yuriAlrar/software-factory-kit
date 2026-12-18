@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import { cleanup, mkTmp } from './helpers/version.mjs'
-import { installProject, lastDeploy, makeKitCopy, makeNet, remoteProject, seedCache, syncRemote, versionLine } from './helpers/version-sync.mjs'
+import { installProject, lastDeploy, makeKitCopy, makeNet, remoteProject, seedCache, syncRemoteAsync, versionLine } from './helpers/version-sync.mjs'
 
 after(cleanup)
 
@@ -31,51 +31,51 @@ function setup({ tags, sha = C, fetchedAt = 0, apiSha = sha } = {}) {
   return { net, cache, repo }
 }
 
-describe('#73 R6 版のタグを調べる時機', () => {
-  it('#73 R6 M07 --force → TTL 内でも調べる', () => {
+describe('#73 R6 版のタグを調べる時機', { concurrency: 2 }, () => {
+  it('#73 R6 M07 --force → TTL 内でも調べる', async () => {
     const { net, cache, repo } = setup({ tags: [['v0.3.1', C]], fetchedAt: Math.floor(Date.now() / 1000) })
-    const r = syncRemote(repo, net, cache, ['--quiet', '--force'])
+    const r = (await syncRemoteAsync(repo, net, cache, ['--quiet', '--force']))
     assert.equal(r.status, 0, r.stdout + r.stderr)
     assert.ok(net.tagCalls() >= 1)
     assert.equal(versionLine(repo), 'v0.3.1')
   })
-  it('#73 R6 M09 TTL 内 → 調べない・前の結果のまま', () => {
+  it('#73 R6 M09 TTL 内 → 調べない・前の結果のまま', async () => {
     const { net, cache, repo } = setup({ tags: [['v0.3.1', C]] })
-    assert.equal(syncRemote(repo, net, cache).status, 0)
+    assert.equal((await syncRemoteAsync(repo, net, cache)).status, 0)
     assert.equal(versionLine(repo), 'v0.3.1')
     net.reset()
     seedCache(cache, kit, { sha: C, fetchedAt: Math.floor(Date.now() / 1000) })
     net.tagsFail()
-    const r = syncRemote(repo, net, cache)
+    const r = (await syncRemoteAsync(repo, net, cache))
     assert.equal(r.status, 0, r.stdout + r.stderr)
     assert.equal(net.tagCalls(), 0, 'ネットワークに出ない')
     assert.equal(versionLine(repo), 'v0.3.1')
   })
-  it('#73 R6 M10 SFK_OFFLINE=1 → 調べない・前の結果のまま', () => {
+  it('#73 R6 M10 SFK_OFFLINE=1 → 調べない・前の結果のまま', async () => {
     const { net, cache, repo } = setup({ tags: [['v0.3.1', C]] })
-    assert.equal(syncRemote(repo, net, cache).status, 0)
+    assert.equal((await syncRemoteAsync(repo, net, cache)).status, 0)
     net.reset()
-    const r = syncRemote(repo, net, cache, ['--quiet', '--force'], { SFK_OFFLINE: '1' })
+    const r = (await syncRemoteAsync(repo, net, cache, ['--quiet', '--force'], { SFK_OFFLINE: '1' }))
     assert.equal(r.status, 0, r.stdout + r.stderr)
     assert.equal(net.tagCalls(), 0)
     assert.equal(versionLine(repo), 'v0.3.1')
   })
-  it('#73 R6 M10b オフラインで前の結果が無ければ unknown', () => {
+  it('#73 R6 M10b オフラインで前の結果が無ければ unknown', async () => {
     const { net, cache, repo } = setup({ tags: [['v0.3.1', C]] })
-    const r = syncRemote(repo, net, cache, ['--quiet', '--force'], { SFK_OFFLINE: '1' })
+    const r = (await syncRemoteAsync(repo, net, cache, ['--quiet', '--force'], { SFK_OFFLINE: '1' }))
     assert.equal(r.status, 0, r.stdout + r.stderr)
     assert.equal(net.tagCalls(), 0)
     assert.equal(versionLine(repo), 'unknown')
   })
-  it('#73 R6 M11 リモートのコミットがキャッシュと同じでも、ネットワークに出たら調べる。同じコミットで版だけ変われば version= の行だけ書き換わる', () => {
+  it('#73 R6 M11 リモートのコミットがキャッシュと同じでも、ネットワークに出たら調べる。同じコミットで版だけ変われば version= の行だけ書き換わる', async () => {
     const { net, cache, repo } = setup({ tags: [] })
-    assert.equal(syncRemote(repo, net, cache).status, 0)
+    assert.equal((await syncRemoteAsync(repo, net, cache)).status, 0)
     assert.equal(versionLine(repo), 'unknown')
     const before1 = lastDeploy(repo).split('\n')
     seedCache(cache, kit, { sha: C, fetchedAt: 0 })
     net.tags([['v0.4.0', C]])
     net.reset()
-    const r = syncRemote(repo, net, cache)
+    const r = (await syncRemoteAsync(repo, net, cache))
     assert.equal(r.status, 0, r.stdout + r.stderr)
     assert.ok(net.tagCalls() >= 1)
     const after1 = lastDeploy(repo).split('\n')
@@ -85,40 +85,49 @@ describe('#73 R6 版のタグを調べる時機', () => {
   })
 })
 
-describe('#73 R6・R11 取れなかったとき', () => {
-  it('#73 R6 M12 タグの一覧を取れない・同じコミットの前の結果がある → 前の結果', () => {
+describe('#73 R6 版のタグの取得は認証を聞かない', { concurrency: 2 }, () => {
+  it('#73 R6 M24 git ls-remote --tags には GIT_TERMINAL_PROMPT=0 が渡る（同期を止めない）', async () => {
     const { net, cache, repo } = setup({ tags: [['v0.3.1', C]] })
-    assert.equal(syncRemote(repo, net, cache).status, 0)
+    const r = await syncRemoteAsync(repo, net, cache)
+    assert.equal(r.status, 0, r.stdout + r.stderr)
+    assert.ok(net.calls().includes('env GIT_TERMINAL_PROMPT=0'), net.calls().join('\n'))
+  })
+})
+
+describe('#73 R6・R11 取れなかったとき', { concurrency: 2 }, () => {
+  it('#73 R6 M12 タグの一覧を取れない・同じコミットの前の結果がある → 前の結果', async () => {
+    const { net, cache, repo } = setup({ tags: [['v0.3.1', C]] })
+    assert.equal((await syncRemoteAsync(repo, net, cache)).status, 0)
     seedCache(cache, kit, { sha: C, fetchedAt: 0 })
     net.tagsFail()
-    const r = syncRemote(repo, net, cache)
+    const r = (await syncRemoteAsync(repo, net, cache))
     assert.equal(r.status, 0, r.stdout + r.stderr)
     assert.equal(versionLine(repo), 'v0.3.1')
   })
-  it('#73 R6・R11 M13 取れない・前の結果も無い → unknown で、展開・同期は成功', () => {
+  it('#73 R6・R11 M13 取れない・前の結果も無い → unknown で、展開・同期は成功', async () => {
     const { net, cache, repo } = setup({})
-    const r = syncRemote(repo, net, cache)
+    const r = (await syncRemoteAsync(repo, net, cache))
     assert.equal(r.status, 0, r.stdout + r.stderr)
     assert.equal(versionLine(repo), 'unknown')
     assert.match(lastDeploy(repo).split('\n')[0], /^acme\/kit-fixture@main@c{12}$/, '展開は行われた')
   })
-  it('#73 R6 M14 取れない・前の結果は別のコミットのもの → 引き継がず unknown', () => {
+  it('#73 R6 M14 取れない・前の結果は別のコミットのもの → 引き継がず unknown', async () => {
     const { net, cache, repo } = setup({ tags: [['v0.3.1', C]] })
-    assert.equal(syncRemote(repo, net, cache).status, 0)
+    assert.equal((await syncRemoteAsync(repo, net, cache)).status, 0)
     assert.equal(versionLine(repo), 'v0.3.1')
     seedCache(cache, kit, { sha: C2, fetchedAt: 0 })
     net.apiSha(C2)
     net.tagsFail()
-    const r = syncRemote(repo, net, cache)
+    const r = (await syncRemoteAsync(repo, net, cache))
     assert.equal(r.status, 0, r.stdout + r.stderr)
     assert.match(lastDeploy(repo).split('\n')[0], /@d{12}$/)
     assert.equal(versionLine(repo), 'unknown')
   })
-  it('#73 R11 M17 取得に失敗しても、成功時と同じファイルが配置される（フェイルオープン）', () => {
+  it('#73 R11 M17 取得に失敗しても、成功時と同じファイルが配置される（フェイルオープン）', async () => {
     const ok = setup({ tags: [['v0.3.1', C]] })
     const bad = setup({})
-    assert.equal(syncRemote(ok.repo, ok.net, ok.cache).status, 0)
-    assert.equal(syncRemote(bad.repo, bad.net, bad.cache).status, 0)
+    assert.equal((await syncRemoteAsync(ok.repo, ok.net, ok.cache)).status, 0)
+    assert.equal((await syncRemoteAsync(bad.repo, bad.net, bad.cache)).status, 0)
     const files = (root) => {
       const out = []
       const walk = (d) => {
@@ -134,9 +143,9 @@ describe('#73 R6・R11 取れなかったとき', () => {
     }
     assert.deepEqual(files(bad.repo), files(ok.repo))
   })
-  it('#73 R6 M23 版の取得が失敗しても 1 行目と deployed_at の形は変わらない', () => {
+  it('#73 R6 M23 版の取得が失敗しても 1 行目と deployed_at の形は変わらない', async () => {
     const { net, cache, repo } = setup({})
-    syncRemote(repo, net, cache)
+    await syncRemoteAsync(repo, net, cache)
     const ld = lastDeploy(repo).split('\n')
     assert.match(ld[0], /^acme\/kit-fixture@main@c{12}$/)
     assert.match(ld[1], /^version=unknown$/)

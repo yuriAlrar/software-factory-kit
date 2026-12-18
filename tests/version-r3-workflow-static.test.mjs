@@ -78,6 +78,12 @@ describe('#73 R1・R3 版付けのワークフロー（記述の検査）', () =
       assert.equal(indentOf(lines[e]), indentOf(lines[s]) + 2, 'env がステップ直下（ワークフロー・ジョブ全体の env ではない）')
     }
   })
+  it('#73 R1 W14 fork では動かない: ジョブの if: が github.repository を sfk 本体（既定の kit.repo）と比べている', () => {
+    const def = JSON.parse(fs.readFileSync(path.join(KIT_ROOT, 'templates/sfk/config.json'), 'utf8')).kit?.repo
+    assert.match(def ?? '', /^[\w.-]+\/[\w.-]+$/, '既定の kit.repo が読める')
+    const ifs = lines.filter((l) => /^\s+if:/.test(l))
+    assert.ok(ifs.some((l) => l.includes('github.repository') && l.includes('==') && l.includes(def)), ifs.join('\n'))
+  })
   it('#73 R3 W08 secrets の参照が無い', () => {
     assert.doesNotMatch(lines.join('\n'), /secrets\./)
   })

@@ -44,7 +44,9 @@ fi
 # 本文に版の行（行の頭が「sfk:」で、あとに空白でない文字が続く行）が無いとき、警告を出す（止めない）。本文を読めないときは出さない。
 warn_if_no_version_line() {
   [ "$body_readable" -eq 1 ] || return 0
-  if ! printf '%s' "$text" | sed 's/\\n/\
+  # 本文が引用符の直後から始まる（--body "sfk: …"）形も行頭として扱うため、--body / -b の引用符の直後で改行する
+  if ! printf '%s' "$text" | sed -E "s/(--body|-b)([[:space:]]+|=)\\\$?[\"']/&\\
+/" | sed 's/\\n/\
 /g' | grep -Eq '^[[:space:]]*sfk:[[:space:]]*[^[:space:]]'; then
     printf '%s' "$SFK_VERSION_LINE_WARNING"
   fi

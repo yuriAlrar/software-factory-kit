@@ -55,6 +55,8 @@ describe('#73 R1 警告にして patch で続ける場合', () => {
     ['P06 結びつく PR が 2 つ（どちらも minor）でも minor にならない', ['v0.3.4'], [prJson(12, ['sfk-semver:minor']), prJson(13, ['sfk-semver:minor'])], 'v0.3.5', null],
     ['P10a 接頭辞の無い minor は数えない', ['v0.3.4'], [prJson(12, ['minor'])], 'v0.3.5', null],
     ['P10b sfk-semver:major は数えない', ['v0.3.4'], [prJson(12, ['sfk-semver:major'])], 'v0.3.5', null],
+    ['P13 名前に , を含む 1 つのラベル（bug,sfk-semver:minor）は minor に数えない', ['v0.3.4'], [prJson(12, ['bug,sfk-semver:minor'])], 'v0.3.5', /#12/],
+    ['P14 名前に , を含む 1 つのラベル（sfk-semver:minor,x）も数えない', ['v0.3.4'], [prJson(12, ['sfk-semver:minor,x'])], 'v0.3.5', /#12/],
     ['P12 ラベル名は完全一致（大文字は別物）', ['v0.3.4'], [prJson(12, ['SFK-SEMVER:MINOR'])], 'v0.3.5', /#12/],
   ]
   for (const [name, tags, prs, want, re] of warnCases) {
@@ -72,6 +74,11 @@ describe('#73 R1 警告にして patch で続ける場合', () => {
   it('#73 R1 P07 結びつく PR（patch）と無関係な PR（minor）が混ざっても、結びつく側だけで決まり警告なし', () => {
     const r = runTagScript({ tags: [T('v0.3.4')], prs: [prJson(12, ['sfk-semver:patch']), prJson(13, ['sfk-semver:minor'], { sha: OTHER })] })
     assert.equal(r.createdTag(), 'v0.3.5')
+    assert.deepEqual(r.warnings, [])
+  })
+  it('#73 R1 P15 名前に , を含む別のラベルが付いていても、完全一致の sfk-semver:minor は数える', () => {
+    const r = runTagScript({ tags: [T('v0.3.4')], prs: [prJson(12, ['a,b', 'sfk-semver:minor'])] })
+    assert.equal(r.createdTag(), 'v0.4.0')
     assert.deepEqual(r.warnings, [])
   })
   it('#73 R1 P08 結びつく PR（minor）と未マージ PR（patch）が混ざっても minor', () => {

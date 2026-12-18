@@ -47,11 +47,3 @@ describe('#73 R6 SFK_LOCAL_SOURCE の版（HEAD を指す版のタグ）', () =>
     })
   }
 })
-
-function execWait(ms) {
-  const end = Date.now() + ms
-  while (Date.now() < end) {
-    /* busy wait を避け、Atomics で眠る */
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Math.min(100, end - Date.now()))
-  }
-}

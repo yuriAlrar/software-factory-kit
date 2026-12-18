@@ -155,17 +155,35 @@ store_cached_version() {
   return 0
 }
 
-# 5 秒までで git ls-remote を流す（標準出力に結果を出す。時間切れ・失敗は 1）
+# 子プロセス（git-remote-https など）ごと止める
+kill_tree() {
+  local pid="$1" child
+  for child in $(pgrep -P "$pid" 2>/dev/null); do
+    kill_tree "$child"
+  done
+  kill "$pid" 2>/dev/null
+  return 0
+}
+
+# 5 秒までで git ls-remote を流す（標準出力に結果を出す。時間切れ・失敗は 1）。
+# 認証は聞かない（GIT_TERMINAL_PROMPT=0）。時間切れのときは git の子プロセスごと止め、待ちの sleep も残さない。
 ls_remote_tags() {
   local out pid wd rc
   out=$(mktemp "${TMPDIR:-/tmp}/sfk-tags.XXXXXX" 2>/dev/null) || return 1
-  ( exec git ls-remote --tags "https://github.com/${REPO}.git" ) > "$out" 2>/dev/null </dev/null &
+  ( GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=/bin/true GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=http.lowSpeedLimit GIT_CONFIG_VALUE_0=1000 GIT_CONFIG_KEY_1=http.lowSpeedTime GIT_CONFIG_VALUE_1=5 exec git ls-remote --tags "https://github.com/${REPO}.git" ) > "$out" 2>/dev/null </dev/null &
   pid=$!
-  ( sleep 5; kill "$pid" 2>/dev/null ) >/dev/null 2>&1 </dev/null &
+  (
+    i=0
+    while [ "$i" -lt 25 ]; do
+      kill -0 "$pid" 2>/dev/null || exit 0
+      sleep 0.2
+      i=$((i + 1))
+    done
+    kill_tree "$pid"
+  ) >/dev/null 2>&1 </dev/null &
   wd=$!
   wait "$pid" 2>/dev/null
   rc=$?
-  kill "$wd" 2>/dev/null
   wait "$wd" 2>/dev/null
   [ "$rc" -eq 0 ] && cat "$out"
   rm -f "$out"
@@ -214,9 +232,14 @@ resolve_remote_version() {
 
 # SFK_LOCAL_SOURCE（開発・テスト用）: その git リポジトリの HEAD を指す版のタグ
 resolve_local_version() {
-  local found=""
+  local found="" top="" dir=""
   if command -v git >/dev/null 2>&1; then
-    found=$(git -C "$1" tag --points-at HEAD 2>/dev/null | max_version_tag || true)
+    # そのディレクトリ自身がリポジトリの最上位のときだけ見る（親のリポジトリのタグを拾わない）
+    dir=$(cd "$1" 2>/dev/null && pwd -P) || dir=""
+    top=$(git -C "$1" rev-parse --show-toplevel 2>/dev/null) && top=$(cd "$top" 2>/dev/null && pwd -P) || top=""
+    if [ -n "$dir" ] && [ "$dir" = "$top" ]; then
+      found=$(git -C "$1" tag --points-at HEAD 2>/dev/null | max_version_tag || true)
+    fi
   fi
   KIT_VERSION="${found:-unknown}"
   return 0

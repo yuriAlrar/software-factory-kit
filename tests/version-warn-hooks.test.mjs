@@ -83,6 +83,19 @@ describe('#73 R9 Claude の pre-bash（gh pr create）', () => {
     assert.ok(!('permissionDecision' in j.hookSpecificOutput))
     assert.equal(claude('gh pr create --title t --body "x\nsfk: v0.2.0（a）"', repo).out.trim(), '')
   })
+  it('#73 R9 Q14 本文の 1 行目が sfk: の行でも版の行として数える（警告なし）', () => {
+    const repo = repoOn('feature/issue77')
+    assert.equal(claude('gh pr create --title t --body "sfk: v0.2.0（29dc2670074e）\nissue: #77"', repo).out.trim(), '')
+    fs.writeFileSync(path.join(repo, 'first.md'), 'sfk: unknown\nissue: #77\n')
+    assert.equal(claude(`gh pr create --title t --body-file ${path.join(repo, 'first.md')}`, repo).out.trim(), '')
+  })
+  it('#73 R9 Q15 1 行目が sfk: の行でも、#N が無ければ止める（理由に版の警告は足さない）', () => {
+    const repo = repoOn('feature/issue77')
+    const r = claude('gh pr create --title t --body "sfk: unknown\nno issue ref"', repo)
+    const j = JSON.parse(r.out)
+    assert.equal(j.hookSpecificOutput.permissionDecision, 'deny')
+    assert.ok(!r.out.includes('sfk の版の行'))
+  })
   it('#73 R9 Q07 本文を読めない（--body-file のファイルが無い）→ 版の行の警告は出さない', () => {
     const repo = repoOn('feature/issue77')
     const r = claude(`gh pr create --title t --body-file ${path.join(repo, 'missing.md')}`, repo)

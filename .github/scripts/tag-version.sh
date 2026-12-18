@@ -12,7 +12,7 @@
 #   sfk_version_cmp <a> <b>                大小を -1 / 0 / 1 で出力する
 #   sfk_latest_version                     標準入力のタグ名（1 行 1 つ）から最新の版を出力する（無ければ空）
 #   sfk_next_version <最新の版|空> <minor|patch>   次の版を出力する（空なら v0.1.0 を最新とみなす）
-#   sfk_judge_bump                         標準入力の「PR 番号<TAB>ラベル（カンマ区切り）」から、上げる桁を判定する
+#   sfk_judge_bump                         標準入力の「PR 番号<TAB>ラベル（JSON の配列、またはカンマ区切り）」から、上げる桁を判定する
 #                                          出力: 桁|PR 番号|使ったラベル|警告（無ければ空）
 #   sfk_tags_at <コミット>                 標準入力の「タグ名 コミット」から、そのコミットを指すタグ名を出力する
 
@@ -82,9 +82,18 @@ sfk_judge_bump() {
   fi
   number=$(printf '%s' "$lines" | cut -f1)
   labels=$(printf '%s' "$lines" | cut -f2)
+  # ラベルは完全一致で見る。第 2 欄が JSON の配列（["a","b"]）なら jq で配列のまま照合し、そうでなければカンマ区切りを分けて照合する
   local has_minor=0 has_patch=0
-  case ",${labels}," in *",${SFK_LABEL_MINOR},"*) has_minor=1 ;; esac
-  case ",${labels}," in *",${SFK_LABEL_PATCH},"*) has_patch=1 ;; esac
+  if [ "${labels:0:1}" = "[" ]; then
+    printf '%s' "$labels" | jq -e --arg l "$SFK_LABEL_MINOR" 'index($l) != null' >/dev/null 2>&1 && has_minor=1
+    printf '%s' "$labels" | jq -e --arg l "$SFK_LABEL_PATCH" 'index($l) != null' >/dev/null 2>&1 && has_patch=1
+  else
+    local one
+    while IFS= read -r one; do
+      [ "$one" = "$SFK_LABEL_MINOR" ] && has_minor=1
+      [ "$one" = "$SFK_LABEL_PATCH" ] && has_patch=1
+    done < <(printf '%s\n' "$labels" | tr ',' '\n')
+  fi
   if [ "$has_minor" -eq 1 ] && [ "$has_patch" -eq 0 ]; then
     printf 'minor|%s|%s|\n' "$number" "$SFK_LABEL_MINOR"
   elif [ "$has_patch" -eq 1 ] && [ "$has_minor" -eq 0 ]; then
@@ -167,7 +176,7 @@ sfk_tag_version_main() {
   # 結びつく PR とラベルから上げる桁を決める
   local prs_json prs judged
   if prs_json=$(gh api "repos/${repo}/commits/${sha}/pulls" 2>&1) \
-    && prs=$(printf '%s' "$prs_json" | jq -r --arg sha "$sha" '.[] | select(.merged_at != null and .merge_commit_sha == $sha) | "\(.number)\t\([.labels[].name] | join(","))"' 2>/dev/null); then
+    && prs=$(printf '%s' "$prs_json" | jq -r --arg sha "$sha" '.[] | select(.merged_at != null and .merge_commit_sha == $sha) | "\(.number)\t\([.labels[].name] | tojson)"' 2>/dev/null); then
     judged=$(printf '%s\n' "$prs" | sed '/^$/d' | sfk_judge_bump)
   else
     judged=$(printf 'patch|||%s\n' "結びつく PR を調べる API が失敗しました。patch にします。")

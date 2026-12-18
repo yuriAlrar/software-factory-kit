@@ -1,6 +1,6 @@
 // #73 版付け（タグ・Release・同期・CLI・警告）のテスト共通部。
 // 期待値は issue #73 の本文（R1〜R11）と、その後の仕様の更新コメントだけから決めている。
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -64,14 +64,15 @@ const FAKE_GH = `#!/bin/bash
 D="$FAKE_GH_DIR"
 printf '%s\\n' "$*" >> "$D/calls.log"
 printf '%s\\n' "\${GH_TOKEN-<unset>}" >> "$D/tokens.log"
-method=""; endpoint=""; hasfield=0
+method=""; endpoint=""; hasfield=0; jqexpr=""; hasjq=0
 args=("$@")
 for ((i=0;i<\${#args[@]};i++)); do
   a="\${args[$i]}"
   case "$a" in
     -X|--method) method="\${args[$((i+1))]}"; i=$((i+1));;
     -f|-F|--field|--raw-field) hasfield=1; i=$((i+1));;
-    --jq|-q|-H|--header) i=$((i+1));;
+    --jq|-q) hasjq=1; jqexpr="\${args[$((i+1))]}"; i=$((i+1));;
+    -H|--header) i=$((i+1));;
     -*) ;;
     api) ;;
     *) [ -z "$endpoint" ] && endpoint="$a";;
@@ -83,7 +84,10 @@ fail() { printf '%s\\n' "$1" >&2; exit 1; }
 case "$endpoint" in
   */tags|*/tags\\?*)
     [ -e "$D/tags_fail" ] && fail "tags fail"
-    [ -e "$D/tags" ] && cat "$D/tags"; exit 0;;
+    # 本物の gh と同じく、API の JSON を返し、--jq があれば本物の jq にかけて返す
+    json='[]'; [ -e "$D/tags.json" ] && json=$(cat "$D/tags.json")
+    if [ "$hasjq" = 1 ]; then printf '%s' "$json" | jq -r "$jqexpr" || fail "jq failed"; else printf '%s\n' "$json"; fi
+    exit 0;;
   */commits/*/pulls*)
     [ -e "$D/pulls_fail" ] && fail "pulls fail"
     if [ -e "$D/pulls.json" ]; then cat "$D/pulls.json"; else echo '[]'; fi; exit 0;;
@@ -128,7 +132,14 @@ export function runTagScript(opts = {}) {
   const w = (n, c) => fs.writeFileSync(path.join(dir, n), c)
   w('calls.log', '')
   w('tokens.log', '')
-  if (opts.tags) w('tags', opts.tags.map((t) => `${t}\n`).join(''))
+  if (opts.tags) {
+    // "名前 sha" の並びを、API（GET /repos/{repo}/tags）と同じ形の JSON にする
+    const arr = opts.tags.map((t) => {
+      const [name, tagSha] = t.split(' ')
+      return { name, commit: { sha: tagSha, url: `https://api.example.invalid/commits/${tagSha}` }, zipball_url: '', tarball_url: '', node_id: 'x' }
+    })
+    w('tags.json', JSON.stringify(arr))
+  }
   if (opts.prs) w('pulls.json', JSON.stringify(opts.prs))
   if (opts.tagsFail) w('tags_fail', '')
   if (opts.pullsFail) w('pulls_fail', '')
@@ -181,4 +192,31 @@ export function callFn(body, input = '') {
     timeout: 30000,
   })
   return { status: r.status, out: r.stdout, err: r.stderr }
+}
+
+/** 非同期に流す（待つだけのテストを describe の concurrency で同時に動かすため）。結果の形は spawnSync に合わせる */
+export function spawnAsync(cmd, args, opts = {}) {
+  return new Promise((resolve) => {
+    const t0 = Date.now()
+    const { input, timeout = 120000, ...rest } = opts
+    const c = spawn(cmd, args, { ...rest, stdio: ['pipe', 'pipe', 'pipe'] })
+    let stdout = ''
+    let stderr = ''
+    c.stdout.setEncoding('utf8')
+    c.stderr.setEncoding('utf8')
+    c.stdout.on('data', (d) => (stdout += d))
+    c.stderr.on('data', (d) => (stderr += d))
+    const timer = setTimeout(() => c.kill('SIGKILL'), timeout)
+    c.on('close', (status) => {
+      clearTimeout(timer)
+      resolve({ status, stdout, stderr, elapsed: Date.now() - t0 })
+    })
+    c.stdin.end(input ?? '')
+  })
+}
+
+/** 同期で眠る（busy wait にならない）。秒単位の時刻（deployed_at）が変わるのを待つのに使う */
+export function sleepMs(ms) {
+  const end = Date.now() + ms
+  while (Date.now() < end) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Math.min(100, end - Date.now()))
 }

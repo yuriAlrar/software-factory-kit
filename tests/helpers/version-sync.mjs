@@ -3,7 +3,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { KIT_ROOT, cleanEnv, git, gitInit, mkTmp } from './version.mjs'
+import { KIT_ROOT, cleanEnv, git, gitInit, mkTmp, spawnAsync } from './version.mjs'
 
 export const REAL_GIT = execFileSync('bash', ['-c', 'command -v git'], { encoding: 'utf8' }).trim()
 export const REAL_MKTEMP = execFileSync('bash', ['-c', 'command -v mktemp'], { encoding: 'utf8' }).trim()
@@ -90,8 +90,16 @@ if [ "$1" = "ls-remote" ]; then
   case "$*" in
     *--tags*)
       printf 'ls-remote-tags\\n' >> "$D/calls.log"
-      [ -e "$D/tags_sleep" ] && sleep "$(cat "$D/tags_sleep")" >/dev/null 2>&1 </dev/null
-      [ -e "$D/tags_fail" ] && exit 128
+      printf 'env GIT_TERMINAL_PROMPT=%s\\n' "\${GIT_TERMINAL_PROMPT-<unset>}" >> "$D/calls.log"
+      if [ -e "$D/tags_sleep" ]; then
+        : > "$D/tags_started"
+        sleep "$(cat "$D/tags_sleep")" >/dev/null 2>&1 </dev/null
+        : > "$D/tags_done"
+      fi
+      if [ -e "$D/tags_fail" ]; then
+        "$NODE_BIN" -e 'console.log(Date.now())' > "$D/tags_exit_ms"
+        exit 128
+      fi
       [ -e "$D/tags_out" ] && cat "$D/tags_out"
       exit 0;;
     *) [ -e "$D/heads_out" ] && { cat "$D/heads_out"; exit 0; }; exit 128;;
@@ -125,6 +133,7 @@ export function makeNet() {
       FAKE_NET_DIR: dir,
       REAL_GIT_BIN: REAL_GIT,
       REAL_MKTEMP_BIN: REAL_MKTEMP,
+      NODE_BIN: process.execPath,
       TMPDIR: process.env.TMPDIR || os.tmpdir(),
     }),
     apiSha: (sha) => (sha ? w('api_sha', `${sha}\n`) : rm('api_sha')),
@@ -152,6 +161,11 @@ export function makeNet() {
     calls: () => fs.readFileSync(path.join(dir, 'calls.log'), 'utf8').split('\n').filter(Boolean),
     tagCalls: () => net.calls().filter((c) => c === 'ls-remote-tags').length,
     reset: () => w('calls.log', ''),
+    // 眠る偽 git の印: 始まった / 最後まで眠り切った（打ち切られたなら無い）
+    started: () => fs.existsSync(path.join(dir, 'tags_started')),
+    done: () => fs.existsSync(path.join(dir, 'tags_done')),
+    // 即失敗する偽 git が終わった時刻（ミリ秒）。無ければ null
+    exitMs: () => (fs.existsSync(path.join(dir, 'tags_exit_ms')) ? Number(fs.readFileSync(path.join(dir, 'tags_exit_ms'), 'utf8')) : null),
   }
   return net
 }
@@ -183,4 +197,12 @@ export function syncRemote(repo, net, cacheRoot, args = ['--quiet'], extra = {})
   const r = runSync(repo, args, { ...net.env(), SFK_LOCAL_SOURCE: null, SFK_CACHE_DIR: cacheRoot, ...extra })
   r.elapsed = Date.now() - t0
   return r
+}
+
+/** syncRemote の非同期版（待つだけのテストを同時に動かす用） */
+export function syncRemoteAsync(repo, net, cacheRoot, args = ['--quiet'], extra = {}) {
+  return spawnAsync('bash', [path.join(repo, '.sfk/sync.sh'), ...args], {
+    cwd: repo,
+    env: cleanEnv({ HOME: repo, ...net.env(), SFK_LOCAL_SOURCE: null, SFK_CACHE_DIR: cacheRoot, ...extra }),
+  })
 }

@@ -1,11 +1,10 @@
 // #73 R6 worktree で親のチェックアウトから引き継いで展開するとき、親の version= の値をそのまま写す。
 // 経路は 3 つ: git の中継（hook-relay）・導入先の .githooks/post-checkout・キット側の post-checkout.sh。
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { after, before, describe, it } from 'node:test'
-import { cleanEnv, cleanup, git, mkTmp } from './helpers/version.mjs'
+import { cleanEnv, cleanup, git, mkTmp, spawnAsync } from './helpers/version.mjs'
 import { copyDir, installProject, lastDeploy, makeKitCopy, versionLine } from './helpers/version-sync.mjs'
 
 after(cleanup)
@@ -32,22 +31,20 @@ function parentWith(text) {
 const PL1 = 'acme/kit-fixture@main@aaaaaaaaaaaa'
 const ld = (ver) => `${PL1}\n${ver === null ? '' : `version=${ver}\n`}deployed_at=2026-12-19T00:00:00Z\n`
 
-function viaRelay(parent) {
+async function viaRelay(parent) {
   const wt = path.join(mkTmp('sfk73-wt-'), 'wt')
-  const r = spawnSync('git', ['-C', parent, 'worktree', 'add', '-q', '-b', `b${Date.now()}`, wt], {
-    encoding: 'utf8',
+  const r = await spawnAsync('git', ['-C', parent, 'worktree', 'add', '-q', '-b', `b${Date.now()}`, wt], {
     env: cleanEnv({ HOME: parent, ...offline() }),
   })
   assert.equal(r.status, 0, r.stderr)
   return wt
 }
-function viaScript(parent, rel) {
+async function viaScript(parent, rel) {
   const wt = path.join(mkTmp('sfk73-wt-'), 'wt')
   git(parent, ['-c', 'core.hooksPath=/dev/null', 'worktree', 'add', '-q', '-b', `b${Date.now()}${Math.random().toString(36).slice(2, 6)}`, wt])
   assert.equal(fs.existsSync(path.join(wt, '.sfk/.last-deploy')), false, '前提: 引き継ぎ前')
-  const r = spawnSync('bash', [path.join(parent, rel), ZERO, 'deadbeef', '1'], {
+  const r = await spawnAsync('bash', [path.join(parent, rel), ZERO, 'deadbeef', '1'], {
     cwd: wt,
-    encoding: 'utf8',
     env: cleanEnv({ HOME: parent, ...offline() }),
   })
   assert.equal(r.status, 0, r.stdout + r.stderr)
@@ -61,26 +58,26 @@ const routes = [
 ]
 
 for (const [label, go] of routes) {
-  describe(`#73 R6 worktree の引き継ぎ: ${label}`, () => {
-    it('#73 R6 K01 親が version=v0.2.0 → 同じ値が写る（1 行目も親のまま）', () => {
-      const wt = go(parentWith(ld('v0.2.0')))
+  describe(`#73 R6 worktree の引き継ぎ: ${label}`, { concurrency: 5 }, () => {
+    it('#73 R6 K01 親が version=v0.2.0 → 同じ値が写る（1 行目も親のまま）', async () => {
+      const wt = await go(parentWith(ld('v0.2.0')))
       assert.equal(versionLine(wt), 'v0.2.0')
       assert.equal(lastDeploy(wt).split('\n')[0], PL1)
     })
-    it('#73 R6 K03 親に version= の行が無い → unknown', () => {
-      const wt = go(parentWith(ld(null)))
+    it('#73 R6 K03 親に version= の行が無い → unknown', async () => {
+      const wt = await go(parentWith(ld(null)))
       assert.equal(versionLine(wt), 'unknown')
     })
-    it('#73 R6 K04 親に .last-deploy が無い → unknown', () => {
-      const wt = go(parentWith(null))
+    it('#73 R6 K04 親に .last-deploy が無い → unknown', async () => {
+      const wt = await go(parentWith(null))
       assert.equal(versionLine(wt), 'unknown')
     })
-    it('#73 R6 K05 親が更新前の version=0.1.0 → 形を確かめずそのまま写す', () => {
-      const wt = go(parentWith(ld('0.1.0')))
+    it('#73 R6 K05 親が更新前の version=0.1.0 → 形を確かめずそのまま写す', async () => {
+      const wt = await go(parentWith(ld('0.1.0')))
       assert.equal(versionLine(wt), '0.1.0')
     })
-    it('#73 R6 K06 親が version=unknown → unknown（vunknown にならない）', () => {
-      const wt = go(parentWith(ld('unknown')))
+    it('#73 R6 K06 親が version=unknown → unknown（vunknown にならない）', async () => {
+      const wt = await go(parentWith(ld('unknown')))
       assert.equal(versionLine(wt), 'unknown')
       assert.ok(!/vunknown/.test(lastDeploy(wt)))
     })
