@@ -505,7 +505,8 @@ sfk（software-factory-kit）補助 CLI
 
 開発ワークフロー:
   pr-base [--why]      積み上げ PR の宛先ブランチを判定
-  spec-changes         保守する仕様書の変更一覧（## 仕様の変更点）を出力
+  spec-changes [--worktree]
+                       保守する仕様書の変更一覧（## 仕様の変更点）を出力（--worktree で未コミットの変更も含める）
   spec-next <名前>     保守する仕様書で次に使う要件番号を採番
   wiki pull|path|push  このリポジトリの GitHub Wiki（Review-knowledge）を操作
   check-commit <file>  commit-msg ポリシー判定を手動実行

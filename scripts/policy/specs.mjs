@@ -2,9 +2,12 @@
 /**
  * 保守する仕様書（<specsDir>）の、要件の変更点の一覧と、次に使う要件の番号。
  *
- *   node scripts/policy/specs.mjs changes [--base <取り込む先。既定 origin/<defaultBaseBranch>>]
+ *   node scripts/policy/specs.mjs changes [--base <取り込む先。既定 origin/<defaultBaseBranch>>] [--worktree]
+ *     --worktree を付けると、コミット済みに加えて作業ツリーの変更（ステージ済み・未ステージ・追跡していないファイル）も含める。
+ *     付けないときはコミット済みの差分だけ（PR 本文に貼る一覧）。
  *   node scripts/policy/specs.mjs next <仕様書の名前>
  */
+import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { git, lines, loadPolicy, repoRoot } from './git.mjs'
@@ -152,16 +155,44 @@ export function judgeSpecIndexTexts(indexes, specsDir = DEFAULT_SPECS_DIR) {
 /** 取り込む先の ref に、そのファイルがあるか */
 export const existsAt = (ref, root = repoRoot()) => file => git(['cat-file', '-e', `${ref}:${file}`], root) !== null
 
-/** PR（取り込む先との分かれ目から今まで）の仕様書の変更 */
-export function collectSpecChanges(base, specsDir = DEFAULT_SPECS_DIR, root = repoRoot()) {
+/**
+ * PR（取り込む先との分かれ目から今まで）の仕様書の変更。
+ * worktree が true なら、分かれ目と作業ツリーを比べ、追跡していないファイルも「足す」に含める（コミット前のレビュー用）。
+ * @param {string} base
+ * @param {string} [specsDir]
+ * @param {string} [root]
+ * @param {{ worktree?: boolean }} [options]
+ */
+export function collectSpecChanges(base, specsDir = DEFAULT_SPECS_DIR, root = repoRoot(), { worktree = false } = {}) {
   const mergeBase = git(['merge-base', base, 'HEAD'], root)?.trim()
   if (!mergeBase) throw new Error(`${base} との分かれ目が見つかりません（git fetch してから流す）。`)
   const dirArg = specsDir.replace(/\/+$/, '')
-  return lines(git(['diff', '--name-status', '--no-renames', mergeBase, 'HEAD', '--', dirArg], root)).map((line) => {
+  const diffArgs = worktree ? [mergeBase] : [mergeBase, 'HEAD']
+  const entries = lines(git(['diff', '--name-status', '--no-renames', ...diffArgs, '--', dirArg], root)).map((line) => {
     const [status, file] = line.split('\t')
-    const ref = status === 'D' ? mergeBase : 'HEAD'
-    return { status, file, title: parseRequirementPath(file, specsDir) ? requirementTitle(git(['show', `${ref}:${file}`], root)) : undefined }
+    return { status, file }
   })
+  if (worktree) {
+    const known = new Set(entries.map(entry => entry.file))
+    for (const file of lines(git(['ls-files', '--others', '--exclude-standard', '--', dirArg], root))) {
+      if (!known.has(file)) entries.push({ status: 'A', file })
+    }
+  }
+  const readText = (status, file) => {
+    if (status === 'D') return git(['show', `${mergeBase}:${file}`], root)
+    if (!worktree) return git(['show', `HEAD:${file}`], root)
+    try {
+      return fs.readFileSync(path.join(root, file), 'utf8')
+    }
+    catch {
+      return null
+    }
+  }
+  return entries.map(({ status, file }) => ({
+    status,
+    file,
+    title: parseRequirementPath(file, specsDir) ? requirementTitle(readText(status, file)) : undefined,
+  }))
 }
 
 function requirementFilesAt(ref, spec, specsDir, root) {
@@ -179,8 +210,9 @@ function main(argv) {
   if (command === 'changes') {
     const baseIndex = rest.indexOf('--base')
     const base = baseIndex >= 0 ? rest[baseIndex + 1] : defaultBase
+    const worktree = rest.includes('--worktree')
     if ((policy.maintainedSpecs ?? []).length === 0) return 0
-    process.stdout.write(buildSpecChanges(collectSpecChanges(base, specsDir, root), policy.maintainedSpecs, specsDir))
+    process.stdout.write(buildSpecChanges(collectSpecChanges(base, specsDir, root, { worktree }), policy.maintainedSpecs, specsDir))
     return 0
   }
   if (command === 'next') {
@@ -196,7 +228,7 @@ function main(argv) {
     console.log(`R${nextRequirementNumber(spec, lists, specsDir)}`)
     return 0
   }
-  console.error('使い方: node scripts/policy/specs.mjs changes [--base <ref>] | next <仕様書の名前>')
+  console.error('使い方: node scripts/policy/specs.mjs changes [--base <ref>] [--worktree] | next <仕様書の名前>')
   return 2
 }
 
