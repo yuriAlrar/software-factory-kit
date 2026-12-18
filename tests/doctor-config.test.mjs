@@ -3,7 +3,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { describe, it } from 'node:test'
 
-import { CONFIG_SCHEMA, leadingCommand, npmScriptRefs, repoNameOf } from '../scripts/doctor-config.mjs'
+import { parseRemoteUrl } from '../scripts/config.mjs'
+import { CONFIG_SCHEMA, ghRepoArgOf, leadingCommand, npmScriptRefs } from '../scripts/doctor-config.mjs'
 import { cfg, fakeGhDir, infos, KIT_ROOT, makePlainDir, makeRepo, pathWithGh, pathWithoutGh, run, warns } from './helpers/doctor-config.mjs'
 
 // bin/sfk doctor を丸ごと流す結合の形は tests/doctor-config-cli.test.mjs に分けている（並列に流すため）。
@@ -267,11 +268,26 @@ describe('#4 R8 自前で読めない語は確かめず INFO に倒す', () => {
 })
 
 describe('#4 R4 origin の owner/repo', () => {
-  it('#4 R4: ssh・https の URL から owner/repo を取り出し、読めなければ null', () => {
-    assert.equal(repoNameOf('git@github.com:owner/repo.git\n'), 'owner/repo')
-    assert.equal(repoNameOf('https://github.com/owner/repo'), 'owner/repo')
-    assert.equal(repoNameOf('repo'), null)
-    assert.equal(repoNameOf(''), null)
+  it('#4 R4: github.com の ssh・https の URL は従来どおり owner/repo を gh に渡し、読めなければ null', () => {
+    assert.equal(ghRepoArgOf('git@github.com:owner/repo.git\n'), 'owner/repo')
+    assert.equal(ghRepoArgOf('https://github.com/owner/repo'), 'owner/repo')
+    assert.equal(ghRepoArgOf('ssh://git@github.com/owner/repo.git'), 'owner/repo')
+    assert.equal(ghRepoArgOf('repo'), null)
+    assert.equal(ghRepoArgOf(''), null)
+  })
+
+  it('#4 R4: GitHub Enterprise の ssh・https の URL はホスト付き（HOST/OWNER/REPO）で gh に渡す', () => {
+    assert.equal(ghRepoArgOf('git@ghe.example.com:org/repo.git\n'), 'ghe.example.com/org/repo')
+    assert.equal(ghRepoArgOf('https://ghe.example.com/org/repo.git'), 'ghe.example.com/org/repo')
+    assert.equal(ghRepoArgOf('ssh://git@ghe.example.com:2222/org/repo.git'), 'ghe.example.com/org/repo')
+  })
+
+  it('#4 R4: parseRemoteUrl は {host, owner, repo} を返し、ホストを決められない形は host を null にする', () => {
+    assert.deepEqual(parseRemoteUrl('git@ghe.example.com:org/repo.git'), { host: 'ghe.example.com', owner: 'org', repo: 'repo' })
+    assert.deepEqual(parseRemoteUrl('https://GitHub.com/owner/repo'), { host: 'github.com', owner: 'owner', repo: 'repo' })
+    assert.deepEqual(parseRemoteUrl('/srv/git/owner/repo.git'), { host: null, owner: 'owner', repo: 'repo' })
+    assert.equal(parseRemoteUrl(null), null)
+    assert.equal(parseRemoteUrl('repo'), null)
   })
 })
 

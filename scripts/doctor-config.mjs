@@ -21,7 +21,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { CONFIG_REL_PATH, resolveProjectRoot } from './config.mjs'
+import { CONFIG_REL_PATH, parseRemoteUrl, resolveProjectRoot } from './config.mjs'
 
 /** @typedef {{ level: 'OK' | 'WARN' | 'INFO', message: string, code: string }} Finding */
 
@@ -423,13 +423,16 @@ function checkDocsDir(root, raw) {
 }
 
 /**
- * remote の URL から `owner/repo` を取り出す（scripts/review-knowledge.mjs の repoSlugOf と同じ決め方）。読めなければ null。
+ * remote の URL から `gh repo view` に渡すリポジトリ名を決める。読めなければ null。
+ * github.com（またはホストを決められない URL）は `owner/repo`、それ以外のホスト（GitHub Enterprise など）は
+ * `host/owner/repo` にする（gh が github.com の同名リポジトリを見ないように）。
  * @param {string | null | undefined} remoteUrl
  */
-export function repoNameOf(remoteUrl) {
-  if (!remoteUrl) return null
-  const match = /[:/]([^/:]+\/[^/:]+)$/.exec(String(remoteUrl).trim().replace(/\.git$/, ''))
-  return match ? match[1] : null
+export function ghRepoArgOf(remoteUrl) {
+  const parsed = parseRemoteUrl(remoteUrl)
+  if (!parsed) return null
+  const name = `${parsed.owner}/${parsed.repo}`
+  return parsed.host && parsed.host !== 'github.com' ? `${parsed.host}/${name}` : name
 }
 
 /** R4: GitHub 側で Wiki が有効か */
@@ -440,8 +443,8 @@ function checkWiki(root, raw, env) {
   if (env.SFK_OFFLINE === '1') return skip('SFK_OFFLINE=1 の')
   const remote = spawnSync('git', ['remote', 'get-url', 'origin'], { cwd: root, encoding: 'utf8', env: cleanGitEnv(env) })
   if (remote.error || remote.status !== 0) return skip('origin が無い')
-  // フォーク構成などで gh が別のリポジトリを選ばないよう、origin の owner/repo を明示する
-  const repo = repoNameOf(remote.stdout)
+  // フォーク構成や GitHub Enterprise で gh が別のリポジトリを選ばないよう、origin の（ホスト付きの）owner/repo を明示する
+  const repo = ghRepoArgOf(remote.stdout)
   if (repo === null) return skip('origin の URL から owner/repo を読めない')
   const r = spawnSync('gh', ['repo', 'view', repo, '--json', 'hasWikiEnabled', '--jq', '.hasWikiEnabled'], {
     cwd: root,
