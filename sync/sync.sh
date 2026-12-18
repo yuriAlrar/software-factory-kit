@@ -457,9 +457,10 @@ if [ "$need_fetch" -eq 1 ] && [ "${SFK_OFFLINE:-0}" != "1" ]; then
       mkdir -p "$CACHE_SLOT"
       printf '%s\n' "$now_epoch" > "$CACHE_TIME_FILE" 2>/dev/null || true
     else
-      tmp_dir=$(mktemp -d 2>/dev/null || mktemp -d -t sfk)
+      # macOS の mktemp は「mktemp -d」「mktemp -d -t <接頭辞>」では TMPDIR を見ない。テンプレートを明示して TMPDIR の下に作る (#90)
+      tmp_dir=$(mktemp -d "${TMPDIR:-/tmp}/sfk-sync.XXXXXXXXXX" 2>/dev/null) || tmp_dir=""
       tarball="${tmp_dir}/kit.tar.gz"
-      if curl -fsSL --max-time 15 -H "User-Agent: sfk-sync" \
+      if [ -n "$tmp_dir" ] && curl -fsSL --max-time 15 -H "User-Agent: sfk-sync" \
         "https://github.com/${REPO}/archive/${REF}.tar.gz" -o "$tarball" 2>/dev/null; then
         mkdir -p "${tmp_dir}/extract"
         if tar -xzf "$tarball" -C "${tmp_dir}/extract" 2>/dev/null; then
@@ -485,7 +486,7 @@ if [ "$need_fetch" -eq 1 ] && [ "${SFK_OFFLINE:-0}" != "1" ]; then
       else
         offline_fallback=1
       fi
-      rm -rf "$tmp_dir"
+      [ -n "$tmp_dir" ] && rm -rf "$tmp_dir"
     fi
   else
     offline_fallback=1

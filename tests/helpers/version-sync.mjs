@@ -6,7 +6,6 @@ import path from 'node:path'
 import { KIT_ROOT, cleanEnv, git, gitInit, mkTmp, spawnAsync } from './version.mjs'
 
 export const REAL_GIT = execFileSync('bash', ['-c', 'command -v git'], { encoding: 'utf8' }).trim()
-export const REAL_MKTEMP = execFileSync('bash', ['-c', 'command -v mktemp'], { encoding: 'utf8' }).trim()
 export const REAL_CURL = spawnSync('bash', ['-c', 'command -v curl'], { encoding: 'utf8' }).stdout.trim()
 
 /** キットの写し（追跡中・ステージ済みのファイルだけ）を git リポジトリにして、1 コミットを作る */
@@ -120,13 +119,6 @@ fi
 exec "$REAL_GIT_BIN" "$@"
 `
 
-// macOS の /usr/bin/mktemp は TMPDIR を見ず、サンドボックスで書けない /var/folders に作ろうとして失敗する。
-// 同期の \`mktemp -d\`・\`mktemp -d -t <接頭辞>\` を、TMPDIR（無ければ /tmp）の下に作る形へ置き換える（テスト用の薄い包み）。
-const FAKE_MKTEMP = `#!/bin/bash
-for a in "$@"; do case "$a" in *XXX*) exec "$REAL_MKTEMP_BIN" "$@";; esac; done
-exec "$REAL_MKTEMP_BIN" -d "\${TMPDIR:-/tmp}/sfk-sync.XXXXXXXXXX"
-`
-
 /** 偽の取得元。net.tags([[名前, sha, 注釈付きなら peeled の sha]…]) などで中身を決める */
 export function makeNet() {
   const dir = mkTmp('sfk73-net-')
@@ -134,7 +126,6 @@ export function makeNet() {
   fs.mkdirSync(bin)
   fs.writeFileSync(path.join(bin, 'curl'), FAKE_CURL, { mode: 0o755 })
   fs.writeFileSync(path.join(bin, 'git'), FAKE_GIT, { mode: 0o755 })
-  fs.writeFileSync(path.join(bin, 'mktemp'), FAKE_MKTEMP, { mode: 0o755 })
   fs.writeFileSync(path.join(dir, 'calls.log'), '')
   const w = (n, c) => fs.writeFileSync(path.join(dir, n), c)
   const rm = (n) => fs.rmSync(path.join(dir, n), { force: true })
@@ -144,7 +135,6 @@ export function makeNet() {
       PATH: `${bin}${path.delimiter}${process.env.PATH}`,
       FAKE_NET_DIR: dir,
       REAL_GIT_BIN: REAL_GIT,
-      REAL_MKTEMP_BIN: REAL_MKTEMP,
       NODE_BIN: process.execPath,
       TMPDIR: process.env.TMPDIR || os.tmpdir(),
     }),

@@ -28,7 +28,8 @@ if [ -n "$SCRIPT_DIR" ] && [ -f "${SCRIPT_DIR}/sync/init.sh" ]; then
   exec bash "${SCRIPT_DIR}/sync/init.sh" "$@"
 fi
 
-TMP_DIR=$(mktemp -d 2>/dev/null || mktemp -d -t sfk-install)
+# macOS の mktemp は「mktemp -d」「mktemp -d -t <接頭辞>」では TMPDIR を見ない。テンプレートを明示して TMPDIR の下に作る (#90)
+TMP_DIR=$(mktemp -d "${TMPDIR:-/tmp}/sfk-install.XXXXXXXXXX") || { echo "[sfk install] エラー: 一時ディレクトリを作れませんでした（TMPDIR=${TMPDIR:-/tmp}）。" >&2; exit 1; }
 cleanup() { rm -rf "$TMP_DIR"; }
 trap cleanup EXIT
 

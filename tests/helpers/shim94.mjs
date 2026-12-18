@@ -137,7 +137,7 @@ export function pointRemote(repo, { repoName = 'acme/kit-fixture', ref = 'main' 
   })
 }
 
-/** 必要な道具だけをリンクした PATH 用ディレクトリ（exclude の名前は入れない）。偽の mktemp を使うなら net を渡す */
+/** 必要な道具だけをリンクした PATH 用ディレクトリ（exclude の名前は入れない） */
 const TOOLS = [
   'bash', 'sh', 'env', 'git', 'jq', 'tar', 'cp', 'mv', 'rm', 'mkdir', 'cat', 'chmod', 'ls', 'dirname', 'basename', 'sed', 'grep',
   'awk', 'tr', 'date', 'find', 'sort', 'head', 'tail', 'cut', 'wc', 'readlink', 'pwd', 'uname', 'touch', 'ln', 'diff', 'cmp', 'stat',
@@ -145,15 +145,11 @@ const TOOLS = [
   'mktemp', 'rmdir', 'hostname', 'whoami', 'tty', 'mkfifo', 'expr', 'test', 'true', 'false', 'printf', 'echo', 'kill', 'ps', 'uniq',
   'comm', 'file', 'install', 'ln', 'gzip', 'gunzip', 'zcat', 'bzip2', 'xz',
 ]
-export function toolsDir(exclude = [], net = null) {
+export function toolsDir(exclude = []) {
   const dir = mkTmp('sfk94-bin-')
   const dirs = (process.env.PATH || '').split(path.delimiter).filter(Boolean)
   for (const t of TOOLS) {
     if (exclude.includes(t)) continue
-    if (t === 'mktemp' && net) {
-      fs.symlinkSync(path.join(net.dir, 'bin/mktemp'), path.join(dir, t))
-      continue
-    }
     for (const d of dirs) {
       const p = path.join(d, t)
       try {
