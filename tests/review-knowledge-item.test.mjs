@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { after, describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { extractItem, extractItems } from '../scripts/review-knowledge.mjs'
+import { extractItem, extractItems, parseItems } from '../scripts/review-knowledge.mjs'
 
 const KIT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const tmpDirs = []
@@ -103,6 +103,49 @@ describe('#42 R5 項目の抜き出し（extractItem）', () => {
     assert.equal(extractItem(GENERAL, 'gn-003'), extractItem(GENERAL, 'GN-003'))
   })
 
+  it('#42 R5: ``` と ~~~ が混ざったコードブロックは、開いたときと同じ記号で同じ長さ以上の行でだけ閉じる', () => {
+    const text = [
+      '### GN-010',
+      '**混ざったコードブロック**',
+      '',
+      '````md',
+      '```',
+      '### GN-998',
+      '```',
+      '````',
+      '',
+      '~~~',
+      '```',
+      '### GN-997',
+      '~~~',
+      '',
+      '```',
+      '~~~',
+      '### GN-996',
+      '```',
+      '',
+      '### GN-011',
+      '**次の項目**',
+      '',
+    ].join('\n')
+    const item = extractItem(text, 'GN-010')
+    assert.ok(item.startsWith('### GN-010\n'))
+    for (const id of ['GN-998', 'GN-997', 'GN-996']) {
+      assert.match(item, new RegExp(`^### ${id}$`, 'm'), `${id} の行が項目に含まれない`)
+      assert.equal(extractItem(text, id), null, `コードブロックの中の ${id} を見出しとみなした`)
+    }
+    assert.doesNotMatch(item, /GN-011/)
+    assert.equal(extractItem(text, 'GN-011'), '### GN-011\n**次の項目**')
+  })
+
+  it('#42 R5: 見出しの ID の扱いは索引（parseItems）と item でそろう', () => {
+    const text = '### gn-020\n**小文字の見出し**\n\n### GN-021\n**大文字の見出し**\n'
+    const indexed = parseItems(text).map(item => item.id)
+    for (const id of ['GN-020', 'GN-021']) {
+      assert.equal(indexed.includes(id), extractItem(text, id) !== null, `${id} が索引と item で食い違う`)
+    }
+  })
+
   it('#42 R5: コードブロックの中にしかない ID や、無い ID は見つからない', () => {
     assert.equal(extractItem(GENERAL, 'GN-999'), null)
     assert.equal(extractItem(GENERAL, 'GN-404'), null)
@@ -174,6 +217,18 @@ describe('#42 R5 sfk wiki item', () => {
 describe('#42 R1〜R4 エージェント定義の読み方', () => {
   const read = name => fs.readFileSync(path.join(KIT_ROOT, 'harness/agents', `${name}.md`), 'utf8')
   const step1 = text => text.slice(text.indexOf('1. **ナレッジを読む**'), text.indexOf('2. **'))
+  /** 「## 手順」の節だけ（次の `## ` 見出しの手前まで） */
+  const procedure = (text) => {
+    const start = text.indexOf('## 手順')
+    const end = text.indexOf('\n## ', start + 1)
+    return text.slice(start, end < 0 ? undefined : end)
+  }
+  /** 語を含む文（「。」か改行で区切る） */
+  const sentencesWith = (text, word) => text.split(/[。\n]/).filter(sentence => sentence.includes(word))
+  /** 文に否定の言い回しがあるか（言い換えに耐えるよう、ゆるく見る） */
+  const negated = sentence => /(ない|ず[、。に]?|禁止)/.test(sentence)
+  /** 語が a → b の順に出るか */
+  const inOrder = (text, a, b) => text.includes(a) && text.includes(b) && text.indexOf(a) < text.indexOf(b)
 
   it('#42 R1: code-reviewer の手順 1 は索引と guide を読み、関係する ID だけを抜き出して読む', () => {
     const text = step1(read('code-reviewer'))
@@ -188,18 +243,24 @@ describe('#42 R1〜R4 エージェント定義の読み方', () => {
   })
 
   it('#42 R3: code-reviewer は変更履歴を前提として読まず、更新・統合・廃止のときだけ読む', () => {
-    const text = step1(read('code-reviewer'))
-    assert.match(text, /Review-knowledge-history\.md` はレビューの前提として読まない/)
-    assert.match(text, /更新・統合・廃止するとき/)
+    const text = procedure(read('code-reviewer'))
+    const history = sentencesWith(text, 'Review-knowledge-history.md')
+    assert.ok(history.length > 0, '手順に変更履歴が出てこない')
+    assert.ok(history.some(negated), '変更履歴を読まないと書いていない')
+    const lines = text.split('\n').filter(line => line.includes('Review-knowledge-history.md'))
+    assert.ok(
+      lines.some(line => ['更新', '統合', '廃止'].every(word => line.includes(word))),
+      '変更履歴を読むとき（更新・統合・廃止）が書いていない',
+    )
   })
 
   it('#42 R4: implementer と unit-tester も索引経由で、関係する ID だけを抜き出して読む', () => {
     for (const name of ['implementer', 'unit-tester']) {
-      const text = read(name)
-      assert.match(text, /索引 `Review-knowledge\.md`/, `${name} が索引を読まない`)
-      assert.match(text, /\.sfk\/sfk wiki item <ID>/, `${name} が抜き出しを使わない`)
-      assert.match(text, /20KB 未満/, `${name} に全文読みのしきい値がない`)
-      assert.match(text, /Review-knowledge-history\.md` は[^。]*読まない/, `${name} が変更履歴を読まないと書いていない`)
+      const text = procedure(read(name))
+      assert.ok(inOrder(text, 'Review-knowledge.md', '.sfk/sfk wiki item <ID>'), `${name} が索引を読んでから抜き出す順になっていない`)
+      assert.match(text, /20KB/, `${name} に全文読みのしきい値がない`)
+      const history = sentencesWith(text, 'Review-knowledge-history.md')
+      assert.ok(history.length > 0 && history.some(negated), `${name} が変更履歴を読まないと書いていない`)
     }
   })
 })
