@@ -31,12 +31,20 @@ curl -fsSL https://raw.githubusercontent.com/yuriAlrar/software-factory-kit/main
 
 | ツール | 発火トリガー | 動作 |
 | --- | --- | --- |
-| **Git Worktree（共通）** | `.githooks/post-checkout` | `git worktree add` 直後に自動展開（オフライン時は親リポから引き継ぎ） |
+| **Git フック（共通・主なきっかけ）** | 共通フック置き場の中継（`post-checkout` のブランチ切り替え・`post-merge`・`post-rewrite` の rebase） | `git pull`・`git switch`・`git rebase` などの後に、エディタに関係なく裏で自動同期 |
+| **Git Worktree（共通）** | 共通フック置き場の中継（`post-checkout`） | `git worktree add` 直後に自動展開（オフライン時は親リポから引き継ぎ） |
 | **Orca** | `orca.yaml`（`scripts.setup` + `wait-for-setup`） | 新規 Worktree 作成時、**エージェント起動前**に自動展開 |
-| **VSCode** | `.vscode/tasks.json`（`runOn: folderOpen`） | フォルダを開いたときに自動同期 |
-| **Claude Code** | `.claude/settings.json`（`SessionStart`）+ `.worktreeinclude` | セッション開始時に自動同期＆issue 本文を注入。Worktree 作成時は親リポからも引き継ぎ |
+| **VSCode** | `.vscode/tasks.json`（`runOn: folderOpen`） | フォルダを開いたときに自動同期（clone 直後でフックがまだ無いときの最初の 1 回を担う） |
+| **Claude Code** | `.claude/settings.json`（`SessionStart`）+ `.worktreeinclude` | セッション開始時に自動同期＆issue 本文を注入（issue 本文の注入を担う）。Worktree 作成時は親リポからも引き継ぎ |
 | **Antigravity (AGY)** | `.agents/hooks.json`（`SessionStart`） | セッション開始時に自動同期＆issue 本文を注入 |
 | **手動** | `./.sfk/sfk update` | TTL を無視して今すぐ最新をフェッチ＆再展開 |
+
+**Git フックからの同期の挙動**
+- 同期の主なきっかけは Git フックです（`post-checkout` のブランチ切り替え・`post-merge`・`post-rewrite` の rebase）。VS Code 以外のエディタやターミナルだけで作業していても最新が届きます。取りに行く間隔は `kit.syncIntervalSeconds` に従います。
+- フックからの同期は別プロセスで裏に回り、Git の操作を待たせません。標準入出力は `/dev/null` につなぎ、端末を閉じても止まりません。`git worktree add` の同期だけは、展開と写しが終わるまで待たせます。
+- 同時に走る同期は 1 本だけです。ロックは `<git-common-dir>/sfk-sync.lock`（全 worktree 共通）に置き、残っていても `pid=` のプロセスが無い・`started=` から 600 秒以上たったロックは古いとみなして取り直します（形が壊れたロックは更新時刻で見ます）。ロックがあれば同期せずに抜け、次のきっかけで追いつきます。
+- rebase・merge・cherry-pick・revert・bisect の途中は、終わるまで（最大 60 秒）待ってから同期します。
+- 中継が置かれる前（clone 直後・この変更を含むキットが初めて届く前）は、フックからの同期は走りません。最初の 1 回は VS Code のタスク・セッション開始・`sfk init`・worktree 作成のどれかが担います。
 
 ## 自動同期とアップグレード（コマンドは `./.sfk/sfk update` 1 本）
 

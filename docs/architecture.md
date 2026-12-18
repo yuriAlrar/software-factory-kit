@@ -24,11 +24,20 @@
 2. **Step 2: Deploy（ワークスペースへのマニフェスト管理コピー）**
    - その PJ / Worktree の `.sfk/.last-deploy` とキャッシュの版を比較し、未展開（新規 clone / 新規 Worktree）・版更新時・展開の欠け（`.sfk/.manifest` に載るファイルが無い、`.sfk/.githooks/` に実行権限が無い）のときに展開します。同版で欠けも無ければ ~50ms で終了します。
    - 配置したファイルはすべて `.sfk/.manifest` に記録します。`sfk` 側から削除されたファイルだけを次回同期時に安全掃除し、PJ 固有ファイルには一切触れません。
-   - Git フックの入口として、共通フック置き場（`<git-common-dir>/hooks`）に sfk の中継（`commit-msg`・`pre-commit`・`post-checkout`）を置きます（中身が同じなら書き直さない）。ローカルの `core.hooksPath` が `.sfk/.githooks`（および旧式の `.githooks`）のときは中継を置いたうえで外します。`.husky` など sfk 以外の `core.hooksPath` と、共通フック置き場にある sfk 以外の同名ファイルには触れません（`sfk doctor` が `[WARN]`）。グローバル・システムにだけ `core.hooksPath` があるときは、ローカルに共通フック置き場の絶対パスを書きます。
+   - Git フックの入口として、共通フック置き場（`<git-common-dir>/hooks`）に sfk の中継（`commit-msg`・`pre-commit`・`post-checkout`・`post-merge`・`post-rewrite`）を置きます（中身が同じなら書き直さない）。ローカルの `core.hooksPath` が `.sfk/.githooks`（および旧式の `.githooks`）のときは中継を置いたうえで外します。`.husky` など sfk 以外の `core.hooksPath` と、共通フック置き場にある sfk 以外の同名ファイルには触れません（`sfk doctor` が `[WARN]`）。グローバル・システムにだけ `core.hooksPath` があるときは、ローカルに共通フック置き場の絶対パスを書きます。
+
+### 同期のきっかけ（Git フック）
+
+同期の主なきっかけは Git フックです。共通フック置き場（`<git-common-dir>/hooks`）の中継（`templates/sfk/hook-relay`）が、`post-checkout`（ブランチ切り替え。第 3 引数 `1`）・`post-merge`・`post-rewrite`（第 1 引数 `rebase`）の後に同期を始めるため、エディタに関係なく `pull`・`switch`・`rebase` で最新が届きます。VS Code の `folderOpen` タスクは clone 直後でフックがまだ無いときの最初の 1 回、エージェントのセッション開始の同期は issue 本文の注入を担い、どちらも残します。
+
+- **裏で走る**: フックからの同期は別プロセスで走り、標準入出力を受け継がず（`/dev/null`）、SIGHUP で止まりません。Git の操作は同期を待たず、フックの終了コードにも影響しません。`git worktree add`（作成の合図）の同期だけは待たせます。
+- **ロック**: `<git-common-dir>/sfk-sync.lock`（`pid=` と `started=` の 2 行）を全 worktree で共有し、同時に 1 本だけ走らせます。ロックがあれば待たずに抜けます（作成時の同期は最大 30 秒待ち、空かなければロック無しで同期）。`pid=` のプロセスが無い、または `started=` から 600 秒以上たったロックは古いとみなして取り直します。形が壊れたロックは更新時刻で判定します。
+- **途中の操作**: rebase・merge・cherry-pick・revert・bisect の途中は、終わるまで（最大 60 秒）待ってから `.sfk/sync.sh --quiet` を呼びます（`kit.autoUpgradeTemplates` が追跡ファイルを書き換えて操作を止めないため）。
+- **中継が置かれる前**: clone 直後・この変更を含むキットが初めて届く前は、フックからの同期は走りません。
 
 ## 3. シム（ディスパッチャ）方式フックと Worktree 自動引き継ぎ
 
-導入先 PJ の `.claude/settings.json`、`.agents/hooks.json`、共通フック置き場の中継（`.git/hooks/{commit-msg,pre-commit,post-checkout}`）と、そこから呼ばれる `.sfk/.githooks/*` は、すべて `.sfk/run-hook.sh <tool> <event>` を呼ぶ薄いシムに統一しています。
+導入先 PJ の `.claude/settings.json`、`.agents/hooks.json`、共通フック置き場の中継（`.git/hooks/{commit-msg,pre-commit,post-checkout,post-merge,post-rewrite}`）と、そこから呼ばれる `.sfk/.githooks/*` のうち `commit-msg`・`pre-commit` は、`.sfk/run-hook.sh <tool> <event>` を呼ぶ薄いシムに統一しています（`post-merge`・`post-rewrite` の実体は何もせず、同期は中継が行います）。
 
 - 判定ロジックは `harness/hooks/lib/` に 1 本化し、`claude/`・`agy/` は JSON 入出力フォーマットの変換アダプタのみを持ちます（二重管理の解消）。
 - `sfk` 側で新しいガードやチェックを追加しても、各 PJ の設定ファイルを変更せずに全 PJ へ反映されます。

@@ -367,6 +367,8 @@ FINDINGS_EOF
     check_file ".sfk/.githooks/commit-msg" "自動同期 Git commit-msg フック"
     check_file ".sfk/.githooks/pre-commit" "自動同期 Git pre-commit フック"
     check_file ".sfk/.githooks/post-checkout" "自動同期 Git Worktree 展開フック"
+    check_file ".sfk/.githooks/post-merge" "自動同期 Git post-merge フック"
+    check_file ".sfk/.githooks/post-rewrite" "自動同期 Git post-rewrite フック"
     check_file ".claude/settings.json" "Claude Code フック"
     check_file ".claude/CLAUDE.md" "共通プロセス正本（./.sfk/sfk update で生成）"
     check_file ".agents/hooks.json" "Antigravity フック"
