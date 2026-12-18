@@ -62,7 +62,8 @@ curl -fsSL https://raw.githubusercontent.com/yuriAlrar/software-factory-kit/main
 ./.sfk/sfk status              # 適用中の版・取得元・同期ファイル数・git hooks 状態
 ./.sfk/sfk doctor              # 依存ツール・フック・設定ファイル・依存ディレクトリの健全性診断
 ./.sfk/sfk pr-base --why       # 積み上げ PR の宛先ブランチ判定
-./.sfk/sfk spec-changes        # 保守する仕様書の変更点一覧を出力
+./.sfk/sfk spec-changes        # 保守する仕様書の変更点一覧を出力（PR 本文に貼る。コミット済みの差分）
+./.sfk/sfk spec-changes --worktree  # 未コミットの変更も含めた一覧（コミット前のレビュー用）
 ./.sfk/sfk spec-next <名前>    # 保守する仕様書の次要件番号を採番
 ./.sfk/sfk wiki pull|path|push # 各 PJ の GitHub Wiki（Review-knowledge）操作
 ```
