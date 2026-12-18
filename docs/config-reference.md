@@ -2,6 +2,20 @@
 
 各プロジェクトのリポジトリにコミットし、プロジェクト固有の挙動を定義する設定ファイルです。省略された項目はデフォルト値で補完されます。
 
+## `doctor` が確かめる設定の中身
+
+`./.sfk/sfk doctor` は、構文に加えて設定の中身が PJ と合っているかを確かめ、合わないものを `[WARN]` で知らせます（終了コードは変えません）。確かめられない項目は止めずに `[INFO]` で飛ばします。
+
+| 確かめること | 合わないとき | 確かめられないとき（`[INFO]`） |
+| --- | --- | --- |
+| `git.defaultBaseBranch`・`git.releaseBranches` に書いたブランチが origin にあるか（手元の追跡ブランチ `origin/*` で見る） | 無いブランチを挙げる | `origin` が無い・追跡ブランチが手元に無い（`git fetch origin` 前） |
+| `commands.*` の `npm run <x>`（`npm test` を含む）の `x` が `package.json` の `scripts` にあるか | 無いスクリプト、または `package.json` が無い | `cd` のあとや `--prefix`・`-w` で別の `package.json` を使う形 |
+| `commands.*` の先頭のコマンドが見つかるか（`command -v`。先頭の `VAR=値` は飛ばす） | 見つからないコマンド | — |
+| `commands.testWatchPaths` の各パスが実在するか | 実在しないパスを挙げる | `*`・`?`・`[` を含むパターン |
+| `project.docsDir` に書いたディレクトリが実在するか | 無いディレクトリ | — |
+| `wiki.enabled` が `true`（既定）のとき、GitHub 側で Wiki が有効か（`gh repo view --json hasWikiEnabled`） | Wiki が無効 | `SFK_OFFLINE=1`・`origin` が無い・`gh` が無い・未認証・ネットワーク不通 |
+| 下の表にあるキーの値の型（`null` と表に無いキーは見ない） | 型の違うキーを挙げる（その設定は効いていません） | — |
+
 ## `kit`
 
 | キー | 型 | 既定値 | 説明 |

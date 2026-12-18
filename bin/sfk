@@ -307,6 +307,34 @@ case "$cmd" in
         warn=$((warn + 1))
       fi
     }
+    # 診断スクリプトの出力（1 行 1 件の <LEVEL>\t<メッセージ>）を表示し、カウンタを更新する
+    # INFO は確かめられなかった項目の知らせで、どのカウンタにも数えない
+    print_findings() {
+      local level msg
+      while IFS="$(printf '\t')" read -r level msg; do
+        [ -z "$level" ] && continue
+        case "$level" in
+          OK)
+            echo "  [OK]   ${msg}"
+            ok=$((ok + 1))
+            ;;
+          WARN)
+            echo "  [WARN] ${msg}"
+            warn=$((warn + 1))
+            ;;
+          NG)
+            echo "  [NG]   ${msg}"
+            warn=$((warn + 1))
+            ng=$((ng + 1))
+            ;;
+          INFO)
+            echo "  [INFO] ${msg}"
+            ;;
+        esac
+      done <<FINDINGS_EOF
+${1}
+FINDINGS_EOF
+    }
     check_bin git "必須"
     check_bin node "ポリシー判定・Wiki・PRベース判定に必要"
     check_bin jq "フック JSON 入出力に必要"
@@ -346,6 +374,15 @@ case "$cmd" in
         echo "  [OK]   .sfk/config.json の JSON 構文"
         ok=$((ok + 1))
         check_protected_paths_config
+        # config.json の中身が PJ と合っているか（ブランチ・スクリプト・パス・Wiki・型。#4）
+        if [ -f "${KIT_DIR}/scripts/doctor-config.mjs" ]; then
+          if try_node; then
+            cfg_out=$(SFK_PROJECT_ROOT="$PROJECT_ROOT" node "${KIT_DIR}/scripts/doctor-config.mjs" 2>/dev/null || true)
+            print_findings "$cfg_out"
+          else
+            echo "  [INFO] node が見つからないため、.sfk/config.json の中身（ブランチ・スクリプト・パス・Wiki・型）を確かめませんでした"
+          fi
+        fi
       else
         echo "  [NG]   .sfk/config.json の JSON が壊れています"
         warn=$((warn + 1))
@@ -437,26 +474,7 @@ case "$cmd" in
     # node 検出はフック側（sfk_ensure_node）と揃え、nvm 経由の node しか無い環境でも省略されないようにする
     if [ -f "${KIT_DIR}/scripts/doctor-deps.mjs" ] && try_node; then
       deps_out=$(SFK_PROJECT_ROOT="$PROJECT_ROOT" node "${KIT_DIR}/scripts/doctor-deps.mjs" 2>/dev/null || true)
-      while IFS="$(printf '\t')" read -r level msg; do
-        [ -z "$level" ] && continue
-        case "$level" in
-          OK)
-            echo "  [OK]   ${msg}"
-            ok=$((ok + 1))
-            ;;
-          WARN)
-            echo "  [WARN] ${msg}"
-            warn=$((warn + 1))
-            ;;
-          NG)
-            echo "  [NG]   ${msg}"
-            warn=$((warn + 1))
-            ng=$((ng + 1))
-            ;;
-        esac
-      done <<DEPS_EOF
-${deps_out}
-DEPS_EOF
+      print_findings "$deps_out"
     fi
 
     echo "--- 結果: OK ${ok} / WARN $((warn - ng)) / NG ${ng} ---"
@@ -500,7 +518,7 @@ sfk（software-factory-kit）補助 CLI
   update | fetch       最新の sfk を取得・展開し、シムと設定テンプレートを非破壊自動マージ（--kit-only でハーネス本体のみ）
   sync                 TTL 判定付きでハーネス本体を同期・展開
   status               適用中の版・取得元・同期ファイル数・テンプレート更新有無を表示
-  doctor               依存ツール・設定ファイル・フック・依存ディレクトリの健全性を診断
+  doctor               依存ツール・設定ファイル（中身が PJ と合うかも）・フック・依存ディレクトリの健全性を診断
   version              適用中の sfk バージョンを表示
 
 開発ワークフロー:
