@@ -22,6 +22,7 @@ jobs:
           git fetch --depth 1 origin "${GITHUB_SHA}" || git fetch --depth 1 origin "${GITHUB_REF}"
           git checkout --detach FETCH_HEAD
 
+      # package.json に packageManager を足したときに setup-node の自動キャッシュで挙動が変わらないよう、明示的に止める（#40）
       - uses: actions/setup-node@v7
         with:
           node-version: "22"
