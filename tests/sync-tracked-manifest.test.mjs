@@ -71,6 +71,20 @@ describe('#66 R1 古い .manifest の掃除で、git が追跡しているファ
     assert.ok(!manifestLines(repo).includes(rel), 'R2: 新しい .manifest に載らないこと')
   })
 
+  it('#66 R2: 追跡されたまま sfk が配り続けているファイル（.claude/agents/*.md）は、--force の後も .manifest に残る', () => {
+    const repo = cloneRepo()
+    const rel = '.claude/agents/implementer.md'
+    assert.ok(fs.existsSync(path.join(repo, rel)), 'sfk が配っているエージェント定義があること')
+    assert.ok(manifestLines(repo).includes(rel), '下準備: .manifest に載っていること')
+    git(repo, ['add', '-f', rel])
+    commitQuiet(repo, 'track deployed agent')
+
+    const r = runSync(repo, ['--quiet', '--force'])
+    assert.equal(r.status, 0, r.stderr)
+    assert.ok(fs.existsSync(path.join(repo, rel)))
+    assert.ok(manifestLines(repo).includes(rel), '追跡されたまま配られるファイルの記録は変えないこと')
+  })
+
   it('#66 R1: 追跡していないファイルは、これまでどおり古い .manifest に従って消す', () => {
     const repo = cloneRepo()
     const rel = '.claude/agents/retired-agent.md'
