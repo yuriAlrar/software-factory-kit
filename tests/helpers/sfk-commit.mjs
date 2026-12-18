@@ -8,10 +8,14 @@ import { KIT_ROOT, STRIP, TMP_BASE, cleanupTmp, mkTmp } from './commit-guard.mjs
 export { KIT_ROOT, cleanupTmp, mkTmp }
 
 export const REAL_GIT = (() => {
-  for (const d of ['/usr/bin', '/opt/homebrew/bin', '/usr/local/bin']) {
-    if (fs.existsSync(path.join(d, 'git'))) return path.join(d, 'git')
+  for (const d of (process.env.PATH ?? '').split(path.delimiter).filter(Boolean)) {
+    const f = path.join(d, 'git')
+    try {
+      fs.accessSync(f, fs.constants.X_OK)
+      if (fs.statSync(f).isFile()) return f
+    } catch { /* 次の候補へ */ }
   }
-  throw new Error('git が見つからない')
+  throw new Error('git が PATH から見つからない（テストには本物の git が要る）')
 })()
 
 /** 親の環境から GIT_*・SFK_*・CLAUDE_*・GH_* を外した基本の環境。HOME は一時ディレクトリ。 */

@@ -114,7 +114,7 @@ add('B 仕様の例（通す）', 'allow', [
   'git diff .sfk/config.json',
   'cat .git/COMMIT_EDITMSG',
   'node --test tests/guard-git-commit-r1.test.mjs',
-  'echo "git"commit',
+  '"git"commit -m x',
 ])
 // git の語の境目（通す）
 add('C git の語の境目（通す）', 'allow', [
@@ -201,7 +201,7 @@ add('I 前処理（止める）', 'deny', [
   `git \\${LF}commit`,
 ])
 add('I 前処理（通す）', 'allow', [
-  'echo "git"commit',
+  '"git"commit -m x',
   `git\\${LF}commit`,
 ])
 // 変更前（origin/main）のテストが止めていた入力（受け入れ条件: 変更後もすべて止まる）

@@ -34,22 +34,31 @@ function codeParts(text) {
   const fenced = []
   const inline = []
   const lines = text.split('\n')
-  let inFence = false
+  let fence = null // { ch, len }: 開いているフェンス（CommonMark: 同じ文字で、開いたものと同じ長さ以上のものだけが閉じる）
   let fenceBuf = []
   let fenceStart = 0
   lines.forEach((line, i) => {
-    if (/^\s*(```|~~~)/.test(line)) {
-      if (inFence) {
+    const m = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/)
+    if (fence) {
+      // 閉じるフェンス: 同じ文字・同じ長さ以上・あとに情報文字列が続かない
+      if (m && m[1][0] === fence.ch && m[1].length >= fence.len && m[2].trim() === '') {
         fenced.push({ line: fenceStart + 1, text: fenceBuf.join('\n') })
         fenceBuf = []
+        fence = null
+      } else {
+        fenceBuf.push(line)
       }
-      inFence = !inFence
+      return
+    }
+    // 開くフェンス（バッククォートのフェンスは情報文字列に ` を含めない）
+    if (m && !(m[1][0] === '`' && m[2].includes('`'))) {
+      fence = { ch: m[1][0], len: m[1].length }
       fenceStart = i
       return
     }
-    if (inFence) { fenceBuf.push(line); return }
-    for (const m of line.matchAll(/`([^`]+)`/g)) inline.push({ line: i + 1, text: m[1], whole: line })
+    for (const c of line.matchAll(/`([^`]+)`/g)) inline.push({ line: i + 1, text: c[1], whole: line, index: c.index })
   })
+  if (fence) fenced.push({ line: fenceStart + 1, text: fenceBuf.join('\n') }) // 閉じ忘れは文書の終わりまで
   return { fenced, inline }
 }
 
@@ -67,6 +76,31 @@ describe('#62 R7 検出の確かめ（検査そのものが空振りしないこ
       assert.doesNotMatch(s, TYPES_GIT_COMMIT)
     })
   }
+})
+
+describe('#62 R7 コードブロックの切り出し（CommonMark のフェンスの規則）', () => {
+  const F = '`'.repeat(3)
+  const F4 = '`'.repeat(4)
+  it('#62 R7 ``` で開いたブロックは ~~~ では閉じない（中の ~~~ も中身）', () => {
+    const { fenced } = codeParts([F, 'a', '~~~', 'git commit', F, 'after'].join('\n'))
+    assert.equal(fenced.length, 1)
+    assert.match(fenced[0].text, /git commit/)
+  })
+  it('#62 R7 4 つのバッククォートで開いたブロックは、3 つのバッククォートでは閉じない', () => {
+    const { fenced } = codeParts([F4, F, 'git commit', F, F4, 'after'].join('\n'))
+    assert.equal(fenced.length, 1)
+    assert.match(fenced[0].text, /git commit/)
+  })
+  it('#62 R7 同じ文字で同じ長さ以上なら閉じる。閉じたあとの文はコードではない', () => {
+    const { fenced, inline } = codeParts([F, 'x', F4, '`inline`'].join('\n'))
+    assert.equal(fenced.length, 1)
+    assert.equal(inline.length, 1)
+  })
+  it('#62 R7 ~~~ で開いたブロックは ``` では閉じない', () => {
+    const { fenced } = codeParts(['~~~', F, 'git commit', '~~~'].join('\n'))
+    assert.equal(fenced.length, 1)
+    assert.match(fenced[0].text, /git commit/)
+  })
 })
 
 describe('#62 R7 案内の文書: エージェントに git commit を打たせる書き方が無い', () => {
@@ -90,7 +124,13 @@ describe('#62 R7 案内の文書: エージェントに git commit を打たせ�
     it(`#62 R7 ${rel}: インラインのコードに git commit を打たせる書き方が無い（否定つきの言及を除く）`, () => {
       const NEG = /打たない|打たず|打てない|使わない|使えない|使わず|直接|止め|禁止|しない|できない|ではなく|代わり/
       const { inline } = codeParts(read(rel))
-      const hits = inline.filter(c => TYPES_GIT_COMMIT.test(c.text) && !NEG.test(c.whole))
+      // 否定つきの言及かどうかは、そのコードを含む 1 文（。で区切る）の中だけで見る
+      const sentenceOf = c => {
+        const start = c.whole.lastIndexOf('。', c.index) + 1
+        const end = c.whole.indexOf('。', c.index)
+        return c.whole.slice(start, end < 0 ? undefined : end + 1)
+      }
+      const hits = inline.filter(c => TYPES_GIT_COMMIT.test(c.text) && !NEG.test(sentenceOf(c)))
       assert.deepEqual(hits.map(h => `${rel}:${h.line}: ${h.whole.trim()}`), [])
     })
   }
