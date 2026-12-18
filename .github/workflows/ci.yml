@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      # このリポジトリは SHA-256 オブジェクト形式のため actions/checkout@v4 の SHA-1 init を避けて取得する（#6）
+      # このリポジトリは SHA-256 オブジェクト形式のため actions/checkout を使わず SHA-256 で init して取得する（#6）
       - name: Checkout repository (SHA-256)
         run: |
           set -euo pipefail
@@ -22,9 +22,10 @@ jobs:
           git fetch --depth 1 origin "${GITHUB_SHA}" || git fetch --depth 1 origin "${GITHUB_REF}"
           git checkout --detach FETCH_HEAD
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
+          package-manager-cache: false
 
       - name: Run unit and integration tests
         run: npm test
