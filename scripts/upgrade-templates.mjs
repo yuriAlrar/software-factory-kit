@@ -305,18 +305,22 @@ export function planAndApply({ projectRoot = resolveProjectRoot(), kitDir = KIT_
     if (apply) writeFileEnsured('.gitignore', gi.content)
   }
 
-  // 5. core.hooksPath の移行・自動設定（.sfk/.githooks が展開済みで、未設定または既存 .githooks の場合）
-  if (fs.existsSync(path.join(projectRoot, '.sfk/.githooks')) && (fs.existsSync(path.join(projectRoot, '.git')))) {
-    const res = spawnSync('git', ['-C', projectRoot, 'config', '--get', 'core.hooksPath'], { encoding: 'utf8' })
-    const currentHooks = res.status === 0 ? res.stdout.trim() : ''
-    if (!currentHooks) {
-      changes.push({ file: 'git:core.hooksPath', action: 'set (.sfk/.githooks)' })
-      if (apply) spawnSync('git', ['-C', projectRoot, 'config', 'core.hooksPath', '.sfk/.githooks'], { encoding: 'utf8' })
+  // 5. Git フックの入口: 共通フック置き場の中継を置き、sfk の hooksPath（.sfk/.githooks・旧式 .githooks）は外す
+  //    実処理は sync/git-entry.sh（同期と同じ実装）。--check では変更が要る項目だけを数える。
+  const gitEntry = path.join(kitDir, 'sync/git-entry.sh')
+  if (fs.existsSync(gitEntry) && fs.existsSync(path.join(projectRoot, '.git'))) {
+    const env = { ...process.env }
+    for (const k of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GIT_PREFIX']) delete env[k]
+    const plan = spawnSync('bash', [gitEntry, projectRoot, 'hooks', '--dry-run', '--quiet'], { encoding: 'utf8', env })
+    const lines = plan.status === 0 ? plan.stdout.split(/\r?\n/).filter(Boolean) : []
+    if (lines.some(l => l.startsWith('relay'))) {
+      changes.push({ file: 'git:hooks-relay', action: 'set (共通フック置き場の中継)' })
     }
-    else if (currentHooks === '.githooks' && !fs.existsSync(path.join(projectRoot, '.githooks/post-checkout'))) {
-      // 旧式の .githooks（post-checkout 無し）から自動同期の .sfk/.githooks へ安全移行
-      changes.push({ file: 'git:core.hooksPath', action: 'migrate (.githooks -> .sfk/.githooks)' })
-      if (apply) spawnSync('git', ['-C', projectRoot, 'config', 'core.hooksPath', '.sfk/.githooks'], { encoding: 'utf8' })
+    if (lines.includes('hooksPath')) {
+      changes.push({ file: 'git:core.hooksPath', action: 'migrate (core.hooksPath を外し中継へ)' })
+    }
+    if (apply && lines.length > 0) {
+      spawnSync('bash', [gitEntry, projectRoot, 'hooks', '--quiet'], { encoding: 'utf8', env })
     }
   }
 

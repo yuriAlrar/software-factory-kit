@@ -22,7 +22,7 @@ sfk_config_get() {
   local cfg="${SFK_PROJECT_ROOT:-.}/.sfk/config.json"
   if [ -f "$cfg" ] && command -v jq >/dev/null 2>&1; then
     local val
-    val=$(jq -r "$expr // empty" "$cfg" 2>/dev/null)
+    val=$(jq -r "($expr) | select(. != null)" "$cfg" 2>/dev/null)
     if [ -n "$val" ]; then
       printf '%s' "$val"
       return 0
@@ -161,6 +161,7 @@ sfk_default_protected_paths() {
 .sfk/.manifest
 .sfk/.last-deploy
 .githooks/
+.git/hooks/
 .agents/
 .worktreeinclude
 orca.yaml
@@ -217,4 +218,33 @@ sfk_normalize_entry() {
 sfk_effective_protected_paths() {
   sfk_default_protected_paths
   sfk_config_list '.policy.protectedPaths'
+}
+
+# 引数 $1: ファイル。sfk が共通フック置き場に置く中継（印の行を含むファイル）なら 0 を返す。
+sfk_hook_is_relay() {
+  [ -f "$1" ] && grep -Fq 'sfk-hook-relay:' "$1" 2>/dev/null
+}
+
+# 引数 $1: ファイル。sfk の中継、または .sfk/run-hook.sh に渡す sfk のフックなら 0 を返す。
+sfk_hook_is_sfk() {
+  [ -f "$1" ] || return 1
+  sfk_hook_is_relay "$1" || grep -Fq '.sfk/run-hook.sh' "$1" 2>/dev/null
+}
+
+# 引数 $1: worktree のルート。git が使うフックの置き場を絶対パスで出力する（core.hooksPath を含めて git が決めたもの）。
+sfk_git_hooks_dir() {
+  local root="$1" p
+  p=$(git -C "$root" rev-parse --git-path hooks 2>/dev/null) || return 1
+  [ -n "$p" ] || return 1
+  case "$p" in
+    /*) printf '%s' "$p" ;;
+    *) printf '%s' "${root%/}/${p}" ;;
+  esac
+}
+
+# 引数 $1: worktree のルート。git が使う置き場に、実行できる sfk の commit-msg があれば 0 を返す。
+sfk_commit_hook_ok() {
+  local dir
+  dir=$(sfk_git_hooks_dir "$1") || return 1
+  [ -x "${dir}/commit-msg" ] && sfk_hook_is_sfk "${dir}/commit-msg"
 }

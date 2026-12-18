@@ -13,7 +13,7 @@ const tempDirs = []
 function cleanEnv(extra = {}) {
   const env = {}
   for (const [k, v] of Object.entries(process.env)) {
-    if (!k.startsWith('GIT_')) env[k] = v
+    if (!/^(GIT_|SFK_|CLAUDE_|CLAUDECODE$)/.test(k)) env[k] = v
   }
   return { ...env, SFK_KIT_DIR: KIT_ROOT, ...extra }
 }
@@ -372,14 +372,14 @@ describe('#47 R3 status に実効の保護対象を表示する', () => {
   useSharedInstalledRepo()
   let repo
 
-  it('#47 R3: 追加・例外なし・manifest なしのとき 既定 19 件のみ', () => {
+  it('#47 R3: 追加・例外なし・manifest なしのとき 既定 20 件のみ', () => {
     repo = installedRepo()
     setPolicy(repo, { protectedPaths: undefined, protectedPathsAllow: undefined })
     fs.rmSync(path.join(repo, '.sfk/.manifest'), { force: true })
     const { out, code } = runSfk(repo, ['status'])
     assert.equal(code, 0)
     const block = protectionBlock(out)
-    assert.equal(block[0], '保護パス:     既定 19 件 + 追加 0 件、例外 0 件')
+    assert.equal(block[0], '保護パス:     既定 20 件 + 追加 0 件、例外 0 件')
     assert.deepEqual(block.slice(1), DEFAULT_PROTECTED_PATHS.map(d => `  [既定] ${d}`))
     // 末尾に出る（テンプレート行の後）
     const lines = out.split('\n').filter(l => l !== '')
@@ -395,14 +395,14 @@ describe('#47 R3 status に実効の保護対象を表示する', () => {
     setPolicy(repo, { protectedPaths: ['shared/vendor/', '.sfk/kit/'], protectedPathsAllow: ['orca.yaml', '.agents/hooks.json'] })
     const { out } = runSfk(repo, ['status'])
     const block = protectionBlock(out)
-    assert.equal(block[0], '保護パス:     既定 18 件 + 追加 1 件、例外 2 件')
+    assert.equal(block[0], '保護パス:     既定 19 件 + 追加 1 件、例外 2 件')
     assert.ok(!block.includes('  [既定] orca.yaml'))
     assert.ok(block.includes('  [既定] .agents/'))
     assert.ok(!block.includes('  [追加] .sfk/kit/'))
     assert.ok(block.includes('  [追加] shared/vendor/'))
     assert.ok(block.includes('  [例外] orca.yaml'))
     assert.ok(block.includes('  [例外] .agents/hooks.json'))
-    assert.equal(block.filter(l => l.startsWith('  [既定]')).length, 18)
+    assert.equal(block.filter(l => l.startsWith('  [既定]')).length, 19)
   })
 
   it('#47 R3: 行の順序は 既定 → 追加 → 例外 → 同期、追加は書かれたままの文字列と順序', () => {
@@ -410,8 +410,8 @@ describe('#47 R3 status に実効の保護対象を表示する', () => {
     setPolicy(repo, { protectedPaths: ['./b/', 'a/'], protectedPathsAllow: ['x.md', 'y.md'] })
     fs.writeFileSync(path.join(repo, '.sfk/.manifest'), 'a.md\n\nb.md\nc.md\n')
     const block = protectionBlock(runSfk(repo, ['status']).out)
-    assert.equal(block[0], '保護パス:     既定 19 件 + 追加 2 件、例外 2 件')
-    const tail = block.slice(1 + 19)
+    assert.equal(block[0], '保護パス:     既定 20 件 + 追加 2 件、例外 2 件')
+    const tail = block.slice(1 + 20)
     assert.deepEqual(tail, [
       '  [追加] ./b/',
       '  [追加] a/',
@@ -419,14 +419,14 @@ describe('#47 R3 status に実効の保護対象を表示する', () => {
       '  [例外] y.md',
       '  [同期] .sfk/.manifest に記録された 3 件',
     ])
-    assert.deepEqual(block.slice(1, 20), DEFAULT_PROTECTED_PATHS.map(d => `  [既定] ${d}`))
+    assert.deepEqual(block.slice(1, 21), DEFAULT_PROTECTED_PATHS.map(d => `  [既定] ${d}`))
   })
 
   it('#47 R3: 追加どうしの正規化重複は最初の 1 つだけ。末尾 / 違いは別要素', () => {
     repo = installedRepo()
     setPolicy(repo, { protectedPaths: ['s/', './s/', 'kit', '.sfk/kit'] })
     const block = protectionBlock(runSfk(repo, ['status']).out)
-    assert.equal(block[0], '保護パス:     既定 19 件 + 追加 3 件、例外 0 件')
+    assert.equal(block[0], '保護パス:     既定 20 件 + 追加 3 件、例外 0 件')
     assert.ok(block.includes('  [追加] s/'))
     assert.ok(!block.includes('  [追加] ./s/'))
     assert.ok(block.includes('  [追加] .sfk/kit'))
@@ -443,7 +443,7 @@ describe('#47 R3 status に実効の保護対象を表示する', () => {
     repo = installedRepo()
     setPolicy(repo, { protectedPaths: ['shared/vendor/', 'shared/ok/'], protectedPathsAllow: ['shared/ok'] })
     const block = protectionBlock(runSfk(repo, ['status']).out)
-    assert.equal(block[0], '保護パス:     既定 19 件 + 追加 1 件、例外 1 件')
+    assert.equal(block[0], '保護パス:     既定 20 件 + 追加 1 件、例外 1 件')
     assert.ok(!block.includes('  [追加] shared/ok/'))
   })
 
@@ -451,13 +451,13 @@ describe('#47 R3 status に実効の保護対象を表示する', () => {
     repo = installedRepo()
     setPolicy(repo, { protectedPaths: [1, null, '', 'shared/vendor/'], protectedPathsAllow: [2, 'orca.yaml'] })
     const block = protectionBlock(runSfk(repo, ['status']).out)
-    assert.equal(block[0], '保護パス:     既定 18 件 + 追加 1 件、例外 1 件')
+    assert.equal(block[0], '保護パス:     既定 19 件 + 追加 1 件、例外 1 件')
   })
 
   it('#47 R3: protectedPaths: [] は追加 0 件', () => {
     repo = installedRepo()
     setPolicy(repo, { protectedPaths: [] })
-    assert.equal(protectionBlock(runSfk(repo, ['status']).out)[0], '保護パス:     既定 19 件 + 追加 0 件、例外 0 件')
+    assert.equal(protectionBlock(runSfk(repo, ['status']).out)[0], '保護パス:     既定 20 件 + 追加 0 件、例外 0 件')
   })
 
   it('#47 R3: config.json が壊れていても既定だけで表示する', () => {
@@ -465,7 +465,7 @@ describe('#47 R3 status に実効の保護対象を表示する', () => {
     fs.writeFileSync(path.join(repo, '.sfk/config.json'), '{ broken')
     fs.rmSync(path.join(repo, '.sfk/.manifest'), { force: true })
     const { out } = runSfk(repo, ['status'])
-    assert.equal(protectionBlock(out)[0], '保護パス:     既定 19 件 + 追加 0 件、例外 0 件')
+    assert.equal(protectionBlock(out)[0], '保護パス:     既定 20 件 + 追加 0 件、例外 0 件')
   })
 
   it('#47 R3: jq が無いとき 1 行だけ「確認できません」', () => {
@@ -557,5 +557,92 @@ describe('#47 R4 doctor で移行を知らせる', () => {
   it('#47 R4: doctor に保護パスの一覧は出さない（status だけ）', () => {
     const repo = installedRepo()
     assert.ok(!runSfk(repo, ['doctor']).out.includes('[既定]'))
+  })
+})
+
+describe('#57 R12 共通フック置き場 .git/hooks/ を既定の保護パスに足す', () => {
+  const readJson = rel => JSON.parse(fs.readFileSync(path.join(KIT_ROOT, rel), 'utf8'))
+
+  it('#57 R12: guard-command.mjs の既定一覧に .git/hooks/ がある', () => {
+    assert.ok(DEFAULT_PROTECTED_PATHS.includes('.git/hooks/'))
+  })
+
+  it('#57 R12: common.sh の sfk_default_protected_paths に .git/hooks/ がある', () => {
+    const out = execFileSync('bash', ['-c', `. "${KIT_ROOT}/harness/hooks/lib/common.sh"; sfk_default_protected_paths`], {
+      env: cleanEnv(),
+      encoding: 'utf8',
+    })
+    assert.ok(out.split('\n').map(s => s.trim()).includes('.git/hooks/'), out)
+  })
+
+  it('#57 R12: 4 か所の一覧が一致する（common.sh と guard-command.mjs は同じ集合）', () => {
+    const out = execFileSync('bash', ['-c', `. "${KIT_ROOT}/harness/hooks/lib/common.sh"; sfk_default_protected_paths`], {
+      env: cleanEnv(),
+      encoding: 'utf8',
+    })
+    const sh = out.split('\n').map(s => s.trim()).filter(Boolean)
+    assert.deepEqual([...sh].sort(), [...DEFAULT_PROTECTED_PATHS].sort())
+  })
+
+  it('#57 R12: templates/claude/settings.json の denyWrite と permissions.deny に .git/hooks/ がある', () => {
+    const claude = readJson('templates/claude/settings.json')
+    const inDeny = claude.sandbox.filesystem.denyWrite.some(p => p.replace(/\/$/, '') === '.git/hooks')
+    assert.ok(inDeny, 'denyWrite')
+    const perm = claude.permissions.deny.filter(r => r.includes('.git/hooks'))
+    assert.ok(perm.length >= 1, 'permissions.deny')
+  })
+
+  it('#57 R12: templates/agents/permissions-snippet.json の permissions.deny に .git/hooks/ がある', () => {
+    const agy = readJson('templates/agents/permissions-snippet.json')
+    assert.ok(agy.permissions.deny.some(r => r.includes('.git/hooks')))
+  })
+
+  for (const tool of TOOLS) {
+    it(`#57 R12 (${tool}): .git/hooks/commit-msg への Write・Edit は拒否される`, () => {
+      const repo = makeRepo({ config: {} })
+      assert.equal(writeDecision(tool, repo, '.git/hooks/commit-msg'), 'deny')
+      assert.equal(writeDecision(tool, repo, '.git/hooks/sub/x'), 'deny')
+    })
+
+    it(`#57 R12 (${tool}): 相対パスで .git/hooks/ 配下に書く・消すコマンドは拒否、読むだけは許可`, () => {
+      const repo = makeRepo({ config: {} })
+      assert.equal(bashDecision(tool, repo, 'rm .git/hooks/commit-msg'), 'deny')
+      assert.equal(bashDecision(tool, repo, 'echo x > .git/hooks/pre-commit'), 'deny')
+      assert.equal(bashDecision(tool, repo, 'cat .git/hooks/commit-msg'), 'allow')
+    })
+
+    it(`#57 R12 (${tool}): 隣り合う別の名前（.git/hooks-backup）は誤爆しない`, () => {
+      const repo = makeRepo({ config: {} })
+      assert.equal(writeDecision(tool, repo, '.git/hooks-backup/x'), 'allow')
+    })
+
+    for (const v of [
+      '.git//hooks/commit-msg',
+      '.git/./hooks/commit-msg',
+      ".git/'hooks'/commit-msg",
+      '".git"/hooks/commit-msg',
+      ".g''it/hooks/commit-msg",
+      '.gi\\t/hooks/commit-msg',
+      '"."git/hooks/commit-msg',
+    ]) {
+      it(`#57 R12 (${tool}): 正規化すると同じになる別表記 rm ${v} を拒否する（フック経由）`, () => {
+        const repo = makeRepo({ config: {} })
+        assert.equal(bashDecision(tool, repo, `rm ${v}`), 'deny')
+      })
+    }
+
+    for (const cmd of ['cat .gitignore', 'git status']) {
+      it(`#57 R12 (${tool}): ${cmd} は誤検知せず許可する`, () => {
+        const repo = makeRepo({ config: {} })
+        assert.equal(bashDecision(tool, repo, cmd), 'allow')
+      })
+    }
+  }
+
+  it('#57 R12: sfk status の保護対象の一覧に .git/hooks/ が出る', () => {
+    const repo = createInstalledRepo()
+    tempDirs.push(repo)
+    const out = spawnSync(path.join(repo, '.sfk/sfk'), ['status'], { cwd: repo, env: cleanEnv(), encoding: 'utf8' }).stdout
+    assert.ok(protectionBlock(out).includes('  [既定] .git/hooks/'))
   })
 })

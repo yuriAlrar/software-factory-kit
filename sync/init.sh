@@ -82,9 +82,9 @@ if [ "$SKIP_SYNC" -eq 0 ]; then
   SFK_PROJECT_ROOT="$TARGET_DIR" bash "${TARGET_DIR}/.sfk/sync.sh" --force --no-upgrade-check
 fi
 
-# 4. git core.hooksPath を自動同期の .sfk/.githooks に設定
-if [ -d "${TARGET_DIR}/.git" ] || [ -f "${TARGET_DIR}/.git" ]; then
-  git -C "$TARGET_DIR" config core.hooksPath .sfk/.githooks 2>/dev/null || true
+# 4. Git の入口（共通フック置き場の中継）を整える。core.hooksPath は .sfk/.githooks に書かない
+if [ -f "${KIT_ROOT}/sync/git-entry.sh" ]; then
+  bash "${KIT_ROOT}/sync/git-entry.sh" "$TARGET_DIR" hooks --quiet </dev/null >/dev/null 2>&1 || true
 fi
 
 # 5. 自動同期ファイル（.sfk/.manifest）のうち Git 追跡されたまま残っているものを検知して案内（#19）

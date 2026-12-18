@@ -21,18 +21,18 @@
    - タイムアウト（5 秒 / tarball 15 秒）やオフライン時は警告のみで既存キャッシュを継続利用します（フェイルオープン）。
 
 2. **Step 2: Deploy（ワークスペースへのマニフェスト管理コピー）**
-   - その PJ / Worktree の `.sfk/.last-deploy` とキャッシュの版を比較し、未展開（新規 clone / 新規 Worktree）または版更新時のみ展開します。すでに同版なら ~50ms で終了します。
+   - その PJ / Worktree の `.sfk/.last-deploy` とキャッシュの版を比較し、未展開（新規 clone / 新規 Worktree）・版更新時・展開の欠け（`.sfk/.manifest` に載るファイルが無い、`.sfk/.githooks/` に実行権限が無い）のときに展開します。同版で欠けも無ければ ~50ms で終了します。
    - 配置したファイルはすべて `.sfk/.manifest` に記録します。`sfk` 側から削除されたファイルだけを次回同期時に安全掃除し、PJ 固有ファイルには一切触れません。
-   - `.githooks/` があり `git config core.hooksPath` が未設定であれば自動で `.githooks` を有効化します。
+   - Git フックの入口として、共通フック置き場（`<git-common-dir>/hooks`）に sfk の中継（`commit-msg`・`pre-commit`・`post-checkout`）を置きます（中身が同じなら書き直さない）。ローカルの `core.hooksPath` が `.sfk/.githooks`（および旧式の `.githooks`）のときは中継を置いたうえで外します。`.husky` など sfk 以外の `core.hooksPath` と、共通フック置き場にある sfk 以外の同名ファイルには触れません（`sfk doctor` が `[WARN]`）。グローバル・システムにだけ `core.hooksPath` があるときは、ローカルに共通フック置き場の絶対パスを書きます。
 
 ## 3. シム（ディスパッチャ）方式フックと Worktree 自動引き継ぎ
 
-導入先 PJ の `.claude/settings.json`、`.agents/hooks.json`、`.githooks/{commit-msg,pre-commit,post-checkout}` は、すべて `.sfk/run-hook.sh <tool> <event>` を呼ぶ薄いシムに統一しています。
+導入先 PJ の `.claude/settings.json`、`.agents/hooks.json`、共通フック置き場の中継（`.git/hooks/{commit-msg,pre-commit,post-checkout}`）と、そこから呼ばれる `.sfk/.githooks/*` は、すべて `.sfk/run-hook.sh <tool> <event>` を呼ぶ薄いシムに統一しています。
 
 - 判定ロジックは `harness/hooks/lib/` に 1 本化し、`claude/`・`agy/` は JSON 入出力フォーマットの変換アダプタのみを持ちます（二重管理の解消）。
 - `sfk` 側で新しいガードやチェックを追加しても、各 PJ の設定ファイルを変更せずに全 PJ へ反映されます。
 - **Worktree 作成時の自動展開・引き継ぎ（3 重の保護）**:
-  1. **`.githooks/post-checkout`（全ツール共通）**: `git worktree add` 直後（`$1` がゼロハッシュ）のみ `.sfk/sync.sh` を自動実行し、完全オフラインかつキャッシュ空のときは親リポジトリの `.sfk/kit/` から引き継ぎます（通常の `git switch` / `git checkout` では即終了）。
+  1. **共通フック置き場の中継（全ツール共通）**: `git worktree add` はどのツールから作っても共通フック置き場の `post-checkout` を通ります。中継は新しい worktree の `.sfk/sync.sh` を流し（`$1` がゼロハッシュのとき＝作成の合図）、完全オフラインかつキャッシュ空のときは親リポジトリの `.sfk/kit/` から引き継ぎ、その worktree の `.sfk/.githooks/<フック>` へ処理を渡します（無ければ何もせず 0 で終わるフェイルオープン）。`commit-msg`・`pre-commit` の中継も同じ作りで、worktree に `.sfk/.githooks/` が無いときは同期してから実行します。作成の合図の同期では、`.sfk/config.json` の `worktree.include`（PJ の写す一覧）も親から写します（写すのは作成の合図のときだけ）。
   2. **`.worktreeinclude`（Claude Code 専用）**: Claude Code が worktree を切る際に、`.gitignore` されたハーネス一式を親リポから自動コピーします。
   3. **`orca.yaml`（Orca 専用）**: `scripts.setup` + `wait-for-setup` によりエージェント起動前に展開完了を保証します。
 
@@ -41,7 +41,7 @@
 `sfk` が管理するファイル（ハーネスのシムと自動同期ファイル）は、**AI エージェントからの書き込みだけを禁止し、読み取りは制限しません**（設定の確認・提案はできる）。人間の開発者による編集は制限しません。
 エージェントが設定やフックを書き換えてガードを無効化してしまうこと、および自動同期で消える変更を書き込んでしまうことを防ぐためです。
 
-- **既定の保護対象**（`harness/hooks/lib/common.sh` の `sfk_default_protected_paths`）: `.sfk/kit/`、`.sfk/.cache/`、`.sfk/{sync.sh,run-hook.sh,sfk,.manifest,.last-deploy}`、`.githooks/`、`.agents/`、`.worktreeinclude`、`orca.yaml`、`.vscode/tasks.json`、`.claude/{settings.json,settings.local.json,CLAUDE.md}`、`.claude/agents/`、`.claude/skills/harness-issues/`、`.github/workflows/sfk-policy.yml`（加えて `.sfk/.manifest` 記載ファイルも動的保護）。
+- **既定の保護対象**（`harness/hooks/lib/common.sh` の `sfk_default_protected_paths`）: `.sfk/kit/`、`.sfk/.cache/`、`.sfk/{sync.sh,run-hook.sh,sfk,.manifest,.last-deploy}`、`.githooks/`、`.git/hooks/`（共通フック置き場の中継）、`.agents/`、`.worktreeinclude`、`orca.yaml`、`.vscode/tasks.json`、`.claude/{settings.json,settings.local.json,CLAUDE.md}`、`.claude/agents/`、`.claude/skills/harness-issues/`、`.github/workflows/sfk-policy.yml`（加えて `.sfk/.manifest` 記載ファイルも動的保護）。
 - **既定で編集を許可する例外**: **`.sfk/config.json`**（PJ 固有設定の更新と即時反映のため）、ルート `CLAUDE.md`、`docs/agents/*.md`、`.github/ISSUE_TEMPLATE/`、PJ 固有スキル。
 - PJ 側で `.sfk/config.json` の `policy.protectedPaths` / `policy.protectedPathsAllow` により、既定への追加・例外指定ができます（既定は置き換わらない。`.sfk/config.json` 自体も閉じたい場合は `policy.protectedPaths` に足すだけでよい）。実効の保護対象は `./.sfk/sfk status` で確認できます。
 

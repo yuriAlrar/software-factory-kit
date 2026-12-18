@@ -44,6 +44,17 @@
 | `preCommitTest` | `string` | `""` | `.githooks/pre-commit` で実行するテストコマンド。空文字ならスキップ |
 | `testWatchPaths` | `string[]` | `[]` | `preCommitTest` を発火させる対象パス。空配列なら全変更を対象 |
 
+## `worktree`
+
+| キー | 型 | 既定値 | 説明 |
+| --- | --- | --- | --- |
+| `include` | `string[]` | `[]` | worktree を作った時点で、親のチェックアウトから worktree へ写す git 管理外ファイル（開発サーバーが読む `.env` など）。`.worktreeinclude` にも載る |
+
+- **書ける形**: プロジェクトルートからの相対パス。ファイルは `apps/web/.env` のようにそのまま、ディレクトリは末尾に `/` を付けます（例 `secrets/`）。空文字・文字列でない要素・`/` で始まるもの・`..` の区切りを含むもの・`.git` 自身またはその配下・ワイルドカード文字（`*`・`?`・`[`）を含むものは、その要素だけ無視されます。キーが無い・配列でないときは 0 件です。
+- **作成時だけの写し**: 写しは worktree を作った時点（共通フック置き場の中継が `post-checkout` を前の HEAD が全 0 で受けたとき）にだけ行います。セッション開始・Orca の setup・手で流した `sync.sh`・通常の `git switch` では写しません。親にあり、worktree 側に何も無く、git に追跡されておらず gitignore 対象のパスだけを、中身とパーミッションを保って写します（上書きしません）。あとから一覧に足したものは既にある worktree には写らず、worktree で消したものも戻りません。ファイルの中身は読まず、ログにも出しません。Claude Code・Orca は `.worktreeinclude` の行を自分で親から写すため、一覧は `.worktreeinclude` にも載ります。
+- `.worktreeinclude` が git 追跡対象でないときは、同期のたびに「sfk の一覧 + この一覧」で作り直されます。追跡対象のときは sfk は触れません（写しはこの一覧に従って行います）。
+- `kit.autoSync: false` のときも、作成時の写しは行います。
+
 ## `policy`
 
 | キー | 型 | 既定値 | 説明 |
@@ -58,7 +69,7 @@
 
 ### `protectedPaths` / `protectedPathsAllow`
 
-既定では `.sfk/kit/`・`.sfk/.cache/`・`.sfk/{sync.sh,run-hook.sh,sfk,.manifest,.last-deploy}`・`.githooks/`・`.agents/`・`.worktreeinclude`・`orca.yaml`・`.vscode/tasks.json`・`.claude/settings.json`・`.claude/settings.local.json`・`.claude/CLAUDE.md`・`.claude/agents/`・`.claude/skills/harness-issues/`・`.github/workflows/sfk-policy.yml` への書き込みを禁止します（読み取りおよび `.sfk/config.json` の編集は既定で許可。人間の編集も制限しません）。詳細は [アーキテクチャ設計 §4](architecture.md) を参照してください。
+既定では `.sfk/kit/`・`.sfk/.cache/`・`.sfk/{sync.sh,run-hook.sh,sfk,.manifest,.last-deploy}`・`.githooks/`・`.git/hooks/`・`.agents/`・`.worktreeinclude`・`orca.yaml`・`.vscode/tasks.json`・`.claude/settings.json`・`.claude/settings.local.json`・`.claude/CLAUDE.md`・`.claude/agents/`・`.claude/skills/harness-issues/`・`.github/workflows/sfk-policy.yml` への書き込みを禁止します（読み取りおよび `.sfk/config.json` の編集は既定で許可。人間の編集も制限しません）。詳細は [アーキテクチャ設計 §4](architecture.md) を参照してください。
 
 `protectedPaths` には、既定に**足したい**パスだけを書きます（既定は書き写さない。キットが管理ファイルを足したときも自動で追従します）。`protectedPaths: []` は追加なしの意味で、書き込みガードを無効にしません（既定の保護と `.sfk/.manifest` 記載ファイルの保護は常に効きます）。既定の一部を緩めたいときは `protectedPathsAllow` を使います。
 

@@ -13,12 +13,12 @@ const tempDirs = []
 function cleanEnv(extra = {}) {
   const env = {}
   for (const [k, v] of Object.entries(process.env)) {
-    if (!k.startsWith('GIT_')) env[k] = v
+    if (!/^(GIT_|SFK_|CLAUDE_|CLAUDECODE$)/.test(k)) env[k] = v
   }
   return { ...env, SFK_KIT_DIR: KIT_ROOT, ...extra }
 }
 
-function makeTempRepo(branch, { hooksPath, config } = {}) {
+function makeTempRepo(branch, { hooksPath, config, relay } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sfk-hooks-test-'))
   tempDirs.push(dir)
   const env = cleanEnv()
@@ -27,6 +27,12 @@ function makeTempRepo(branch, { hooksPath, config } = {}) {
   execFileSync('git', ['config', 'user.name', 'Test'], { cwd: dir, env, stdio: 'pipe' })
   if (hooksPath) {
     execFileSync('git', ['config', 'core.hooksPath', hooksPath], { cwd: dir, env, stdio: 'pipe' })
+  }
+  if (relay) {
+    // #57 R8: 共通フック置き場に sfk の中継（templates/sfk/hook-relay の写し）を置く
+    const hookFile = path.join(dir, '.git/hooks/commit-msg')
+    fs.copyFileSync(path.join(KIT_ROOT, 'templates/sfk/hook-relay'), hookFile)
+    fs.chmodSync(hookFile, 0o755)
   }
   if (config) {
     fs.mkdirSync(path.join(dir, '.sfk'), { recursive: true })
@@ -65,8 +71,8 @@ describe('Claude Code フック契約', () => {
     assert.match(json.hookSpecificOutput.additionalContext, /issue のブランチではない/)
   })
 
-  it('pre-bash が --no-verify と未設定 hooksPath を deny し、正常コミットを allow する', () => {
-    const repo = makeTempRepo('feature/issue10', { hooksPath: '.githooks' })
+  it('#57 R8: pre-bash が --no-verify と、git が使うフックに sfk のものが無い状態を deny し、中継があれば正常コミットを allow する', () => {
+    const repo = makeTempRepo('feature/issue10', { relay: true })
     const denyOut = runDispatch('claude', 'pre-bash', {
       tool_input: { command: 'git commit --no-verify -m "skip"' },
     }, { cwd: repo })

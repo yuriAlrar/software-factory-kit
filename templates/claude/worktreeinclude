@@ -2,6 +2,7 @@
 .sfk/kit/
 .sfk/.manifest
 .sfk/.last-deploy
+.sfk/.githooks/
 .claude/CLAUDE.md
 .claude/agents/
 .claude/skills/harness-issues/

@@ -55,11 +55,12 @@ find . -name '*.json' -not -path './.git/*' -not -path './.sfk/*' -exec sh -c 'j
 
 ## 4. 変更時の整合チェック
 
-- **保護パスを追加・変更したとき**: 以下の 4 箇所をすべて一致させること
+- **保護パスを追加・変更したとき**: 以下の 4 箇所をすべて一致させ、5 つ目を確かめること
   1. `harness/hooks/lib/common.sh`（`sfk_default_protected_paths`）
   2. `scripts/policy/guard-command.mjs`（`DEFAULT_PROTECTED_PATHS`）
   3. `templates/claude/settings.json`（`sandbox.filesystem.denyWrite` と `permissions.deny`）
   4. `templates/agents/permissions-snippet.json`（`permissions.deny`）
+  5. `harness/hooks/lib/guard-sfk-command.sh`（`DEFAULT_HINT_RE`）: 足したパスが前段の断片に当たることを確かめる。断片は区切り文字（`/`）を含まない短い形にする（例: `\.git`・`\.sfk`）。`.git//hooks`・`".git"/hooks` のような書き方の違いで前段を素通りさせないため
 - **ガードの高速パス**: Node の判定本体を省く高速パス（例 `guard-sfk-command.sh`）は、判定本体の正規化（`//`・`/./`・引用符の連結・先頭 `./` の除去など）より狭くしない。本体が拒否しうるコマンドは必ず本体へ通す。
 - **シェルのガードは判定できない構文を拒否側に倒す**: 自前のシェル解析（`guard-command.mjs` 等）で作業ディレクトリや対象パスを決めきれない構文（解決できない `cd`、予約語・`{ }`・`case`・コメントなど対応が確かでない形）は、許可ではなく拒否側に倒す。誤検知を減らす除外を足すときは、先に issue の仕様を直す。
 - **実行権限**: 新規追加した `.sh`・`bin/sfk`・`templates/sfk/{sfk,run-hook.sh}`・`templates/githooks/*`・`scripts/**/*.mjs` には `chmod +x` を付与する。

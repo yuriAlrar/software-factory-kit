@@ -11,7 +11,7 @@ const tempDirs = []
 function cleanEnv(extra = {}) {
   const env = {}
   for (const [k, v] of Object.entries(process.env)) {
-    if (!k.startsWith('GIT_')) env[k] = v
+    if (!/^(GIT_|SFK_|CLAUDE_|CLAUDECODE$)/.test(k)) env[k] = v
   }
   return { ...env, ...extra }
 }
@@ -104,7 +104,8 @@ describe('init / sync / sfk CLI / Worktree / Git hooks E2E', () => {
     assert.equal(ver, fs.readFileSync(path.join(KIT_ROOT, 'VERSION'), 'utf8').trim())
 
     const sfkStatus = execFileSync(path.join(repo, '.sfk/sfk'), ['status'], { cwd: repo, env: cleanEnv(), encoding: 'utf8' })
-    assert.match(sfkStatus, /git hooks:\s+\.sfk\/\.githooks/)
+    // #57 R9: git が使うフックの置き場（共通フック置き場）と、sfk の中継かどうかを出す
+    assert.match(sfkStatus, /git hooks:\s+\S*\/\.git\/hooks（sfk 中継）/)
 
     const doctor = execFileSync(path.join(repo, '.sfk/sfk'), ['doctor'], { cwd: repo, env: cleanEnv(), encoding: 'utf8' })
     assert.match(doctor, /\[OK\]\s+orca\.yaml/)
