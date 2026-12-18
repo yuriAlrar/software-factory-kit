@@ -21,7 +21,8 @@
         ".claude/CLAUDE.md",
         ".claude/agents",
         ".claude/skills/harness-issues",
-        ".github/workflows/sfk-policy.yml"
+        ".github/workflows/sfk-policy.yml",
+        ".git/hooks"
       ]
     },
     "network": {
@@ -103,7 +104,9 @@
       "Edit(.claude/skills/harness-issues/**)",
       "Write(.claude/skills/harness-issues/**)",
       "Edit(.github/workflows/sfk-policy.yml)",
-      "Write(.github/workflows/sfk-policy.yml)"
+      "Write(.github/workflows/sfk-policy.yml)",
+      "Edit(.git/hooks/**)",
+      "Write(.git/hooks/**)"
     ]
   },
   "hooks": {
