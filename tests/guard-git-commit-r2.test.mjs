@@ -41,6 +41,12 @@ const WORD_CASES = [
   ['git status\tcommit', 'commit'],
   ['git status\rcommit', 'commit'],
   ['git add pre-commit.sh Commit.md', 'pre-commit.sh'],
+  // 形 B（行の継続を除かない）だけで当たるもの: 形 B の語を出す
+  [`echo x\\\\${LF}git commit -n`, 'commit'],
+  [`cd /tmp # dir\\${LF}git commit --no-verify`, 'commit'],
+  [`git\\${LF}commit`, 'commit'],
+  // 形 A と形 B の両方で当たるとき、語は形 A から出す（A: xcommit-1 / B: commit-1）
+  [`git x\\${LF}commit-1 commit-2`, 'xcommit-1'],
 ]
 
 const GUIDES = [
@@ -74,6 +80,17 @@ describe('#62 R2 止めたときの理由', () => {
           assert.ok(r.reason.split('\n').length >= 2, r.reason)
         })
       }
+
+      it('#62 R2 4096 文字を超えて止めたときも、1 行目の語と案内 6 項目が出る', () => {
+        const long = `.sfk/sfk commit -F /tmp/git/${'a'.repeat(4100)}.txt`
+        const r = dispatch(agent, long, repo)
+        assert.equal(r.decision, 'deny')
+        assertFirstLine(r.reason, 'commit')
+        for (const [name, phrases] of GUIDES) {
+          for (const p of phrases) assert.ok(r.reason.includes(p), `${name}: 「${p}」が無い`)
+        }
+        assert.ok(r.reason.length < 5000, '理由にコマンド全体を含めていない（長くなりすぎない）')
+      })
 
       it('#62 R2 通す入力では「止めた」の理由を出さない', () => {
         const r = dispatch(agent, '.sfk/sfk commit -F /tmp/git/m.txt', repo)

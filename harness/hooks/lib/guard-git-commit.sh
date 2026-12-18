@@ -12,14 +12,25 @@ export LC_ALL=C
 
 command="${1:-}"
 
-# 照合の前処理: 行の継続（バックスラッシュ + 改行）を除き、残りのバックスラッシュ・'・" を除く。
+# 照合の前処理（2 つの形で見る。どちらかで「git の語 + commit を含む語」がそろえば、コミットのコマンド）
+#   形 A: 行の継続（バックスラッシュ + 改行）を除き、残りのバックスラッシュ・'・" を除く
+#   形 B: 行の継続を除かず、バックスラッシュ・'・" だけを除く（改行は語の区切りのまま残る）
+# bash は `echo x\\⏎git commit` や `# dir\⏎git commit` の改行を継続と読まない。形 A だけでは `xgit`・`dirgit` と読んで通るため、形 B でも見る。
 # 入力の長さに対して線形に済むよう、bash の全置換ではなく sed と tr の各 1 回で行う（hook の制限時間内に収めるため）。
-pre=$(printf '%s' "$command" | sed -e ':a' -e '/\\$/{$!N;s/\\\n//;ta' -e '}' | tr -d "\\\\'\"")
+pre_a=$(printf '%s' "$command" | sed -e ':a' -e '/\\$/{$!N;s/\\\n//;ta' -e '}' | tr -d "\\\\'\"")
+pre_b=$(printf '%s' "$command" | tr -d "\\\\'\"")
 
 # git の語: すぐ前が英数字・_・.・- でなく、すぐ後が英数字・_・. でない（大文字小文字を問わない）
-grep -Eiq '(^|[^A-Za-z0-9_.-])git([^A-Za-z0-9_.]|$)' <<<"$pre" || exit 0
-# commit を含む語（前後の文字は問わない）
-grep -Eiq 'commit' <<<"$pre" || exit 0
+# commit を含む語: commit の並び（前後の文字は問わない）
+git_re='(^|[^A-Za-z0-9_.-])git([^A-Za-z0-9_.]|$)'
+pre=""
+if grep -Eiq "$git_re" <<<"$pre_a" && grep -Eiq 'commit' <<<"$pre_a"; then
+  pre="$pre_a"
+elif grep -Eiq "$git_re" <<<"$pre_b" && grep -Eiq 'commit' <<<"$pre_b"; then
+  pre="$pre_b"
+else
+  exit 0
+fi
 
 # 決まった形: 前後の空白を除いた全体が許可文字だけで、半角空白で分けるとちょうど 4 語。
 # 決まった形は短いので、長いコマンドは形を確かめず止める側に倒す（入力の長さに時間を左右されないため）。

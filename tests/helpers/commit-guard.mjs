@@ -98,6 +98,9 @@ add('A 仕様の例（止める）', 'deny', [
   'grep -rn "git commit" .',
   'g"i"t commit -m x',
   `git com\\${LF}mit -n`,
+  `echo x\\\\${LF}git commit -n`,
+  `cd /tmp # dir\\${LF}git commit --no-verify`,
+  `git\\${LF}commit`,
   'git add -A && .sfk/sfk commit -F m.txt',
   '.sfk/sfk commit -F /tmp/git/m.txt; echo x',
   '.sfk/sfk commit -F "/tmp/git/m.txt"',
@@ -132,7 +135,6 @@ add('C git の語の境目（通す）', 'allow', [
   'echo commit',
   'pre-commit run',
   'echo git',
-  `git\\${LF}commit`,
 ])
 // git の語の境目（止める）
 add('D git の語の境目（止める）', 'deny', [
@@ -202,7 +204,6 @@ add('I 前処理（止める）', 'deny', [
 ])
 add('I 前処理（通す）', 'allow', [
   '"git"commit -m x',
-  `git\\${LF}commit`,
 ])
 // 変更前（origin/main）のテストが止めていた入力（受け入れ条件: 変更後もすべて止まる）
 add('M 旧ガードのテストが止めていた入力', 'deny', [
@@ -215,6 +216,29 @@ add('M 旧ガードのテストが止めていた入力', 'deny', [
   'git commit -n -m x',
   'git commit -nm x',
   ['git -c core', '.hooksPath=/dev/null commit -m x'].join(''),
+])
+
+// 4096 文字（文字数）を超えるコマンド: コミットのコマンドに当たるときだけ、決まった形を確かめずに止める。当たらなければ通す。
+const pad = (head, tail, n, ch = 'a') => head + ch.repeat(n - head.length - tail.length) + tail
+const FORM = '.sfk/sfk commit -F /tmp/git/'
+add('N 長さ（4096 以下の決まった形は通す）', 'allow', [pad(FORM, '.txt', 4096)])
+add('N 長さ（4096 を超えると、当たるものは決まった形でも止める）', 'deny', [
+  pad(FORM, '.txt', 4097),
+  pad(FORM, '.txt', 6000),
+  pad('git commit -m ', '', 4097),
+  pad('git commit -m ', '', 4096),
+  pad(`echo x\\\\${LF}git commit -n `, '', 4097), // 形 B でだけ当たる
+  pad('git log --grep=commit ', '', 5000),
+])
+add('N 長さ（当たらないものは長さによらず通す）', 'allow', [
+  pad('echo ', '', 4096),
+  pad('echo ', '', 4097),
+  pad('echo ', '', 20000),
+  pad('git status ', '', 4097), // git だけ
+  pad('echo commit ', '', 4097), // commit だけ
+  pad('echo ', '', 4097, 'あ'), // 文字数で数える（バイトなら 4096 を超えない長さでも超える）
+  pad('echo ', '', 4096, 'あ'), // 4096 文字（バイトでは 12000 超）
+  pad('git commit'.replace('git', 'xgit'), '', 4097), // xgit は git の語ではない
 ])
 
 /** jq だけを除いた PATH（/usr/bin にも jq がある環境でも、jq が見つからない状態を作る） */
