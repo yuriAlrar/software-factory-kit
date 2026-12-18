@@ -1,0 +1,34 @@
+name: Version tag (sfk)
+
+# sfk 本体だけの版付け（#73）。導入先へは配らない（templates/ には置かない）。
+# main への push のたびに、push されたコミットへ版のタグ（軽量タグ）と GitHub Release を付ける。
+# 上げる桁は、結びつくマージ済み PR の sfk-semver:minor / sfk-semver:patch ラベルで決める。
+# 外部のアクションは使わない。このリポジトリは SHA-256 形式のため、リポジトリの中身も取り出さず、
+# gh の API だけで版付けのスクリプトを取って流す。
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+  pull-requests: read
+
+concurrency:
+  group: sfk-version
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Tag the pushed commit and create a Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          script="${RUNNER_TEMP}/tag-version.sh"
+          gh api -H "Accept: application/vnd.github.raw" \
+            "repos/${GITHUB_REPOSITORY}/contents/.github/scripts/tag-version.sh?ref=${GITHUB_SHA}" > "$script"
+          bash "$script"

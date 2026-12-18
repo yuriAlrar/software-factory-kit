@@ -6,7 +6,7 @@
  */
 import fs from 'node:fs'
 import { git, lines, loadPolicy, lookupIssue, repoRoot, runCustomChecks } from './git.mjs'
-import { issueNumberOf, judgeCochange, judgeIssueLookup, judgeRetiredFiles, judgeSpecFiles, mentionsIssue, readTrailers, specsDirOf } from './lib.mjs'
+import { VERSION_LINE_WARNING, hasVersionLine, issueNumberOf, judgeCochange, judgeIssueLookup, judgeRetiredFiles, judgeSpecFiles, mentionsIssue, readTrailers, specsDirOf } from './lib.mjs'
 import { buildSpecChanges, collectSpecChanges, existsAt, judgePrSpecSection, judgeRequirementCollisions, judgeSpecIndexTexts } from './specs.mjs'
 
 function readArgs(argv) {
@@ -51,6 +51,8 @@ function main(argv) {
     if (judged.kind === 'warning') warnings.push(judged.message)
     if (!mentionsIssue(body, issue)) violations.push(`PR の本文が issue #${issue} を指していません。本文に「issue: #${issue}」の行を書く。`)
   }
+
+  if (!hasVersionLine(body)) warnings.push(VERSION_LINE_WARNING)
 
   const allChangedFiles = new Set()
   for (const sha of commits) {

@@ -26,6 +26,30 @@ default_protected_norms() {
   done <<< "$(sfk_default_protected_paths)"
 }
 
+# 適用中の sfk の版の表記（#73）。「<版>（<コミット>）」（全角括弧）を 1 行出す。
+# 版は .sfk/.last-deploy の version=（版のタグの形でなければ unknown）、コミットは 1 行目の最後の @ 以降。
+# VERSION の中身は版として使わない。.sfk/.last-deploy が無い・空・1 行目が空・コミット欄が空のときは「unknown（未展開）」。
+kit_version_display() {
+  local file="${PROJECT_ROOT}/.sfk/.last-deploy" line1 commit ver
+  if [ ! -f "$file" ] || [ ! -r "$file" ]; then
+    printf '%s\n' "unknown（未展開）"
+    return 0
+  fi
+  line1=$(LC_ALL=C head -1 "$file" 2>/dev/null || true)
+  line1=$(printf '%s' "$line1" | LC_ALL=C tr -d '\r' || true)
+  commit="${line1##*@}"
+  commit=$(printf '%s' "$commit" | LC_ALL=C tr -d '[:space:]' || true)
+  if [ -z "$commit" ]; then
+    printf '%s\n' "unknown（未展開）"
+    return 0
+  fi
+  ver=$(LC_ALL=C sed -n 's/^version=//p' "$file" 2>/dev/null | LC_ALL=C head -1 | LC_ALL=C tr -d '[:space:]\r' || true)
+  if ! printf '%s\n' "$ver" | LC_ALL=C grep -Eq '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'; then
+    ver="unknown"
+  fi
+  printf '%s（%s）\n' "$ver" "$commit"
+}
+
 # 実効の保護対象（既定 + 追加 − 例外 + 同期ファイル）を表示する（status 用）
 print_protected_paths() {
   if ! command -v jq >/dev/null 2>&1; then
@@ -231,18 +255,12 @@ case "$cmd" in
     exec bash "${PROJECT_ROOT}/.sfk/sync.sh" "$@"
     ;;
   version|--version|-v)
-    if [ -f "${KIT_DIR}/VERSION" ]; then
-      cat "${KIT_DIR}/VERSION"
-    else
-      echo "unknown"
-    fi
+    kit_version_display
     ;;
   status)
     echo "=== sfk status ==="
     echo "プロジェクト: ${PROJECT_ROOT}"
-    if [ -f "${KIT_DIR}/VERSION" ]; then
-      echo "キット版:     $(tr -d '[:space:]' < "${KIT_DIR}/VERSION")"
-    fi
+    echo "キット版:     $(kit_version_display)"
     if [ -f "${PROJECT_ROOT}/.sfk/config.json" ] && command -v jq >/dev/null 2>&1; then
       echo "取得元:       $(jq -r '(.kit.repo // "yuriAlrar/software-factory-kit") + "@" + (.kit.ref // "main")' "${PROJECT_ROOT}/.sfk/config.json")"
       echo "FB登録先:     $(jq -r '.kit.feedbackRepo // .kit.repo // "yuriAlrar/software-factory-kit"' "${PROJECT_ROOT}/.sfk/config.json")"
@@ -250,7 +268,7 @@ case "$cmd" in
     fi
     if [ -f "${PROJECT_ROOT}/.sfk/.last-deploy" ]; then
       echo "最終展開:"
-      sed 's/^/  /' "${PROJECT_ROOT}/.sfk/.last-deploy"
+      LC_ALL=C sed 's/^/  /' "${PROJECT_ROOT}/.sfk/.last-deploy" || true
     else
       echo "最終展開:     未展開（./.sfk/sfk update を実行してください）"
     fi
@@ -501,7 +519,7 @@ sfk（software-factory-kit）補助 CLI
   sync                 TTL 判定付きでハーネス本体を同期・展開
   status               適用中の版・取得元・同期ファイル数・テンプレート更新有無を表示
   doctor               依存ツール・設定ファイル・フック・依存ディレクトリの健全性を診断
-  version              適用中の sfk バージョンを表示
+  version              適用中の sfk の版を「<版>（<コミット>）」の形で表示
 
 開発ワークフロー:
   pr-base [--why]      積み上げ PR の宛先ブランチを判定

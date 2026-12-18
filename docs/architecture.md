@@ -19,6 +19,7 @@
    - 前回取得から `kit.syncIntervalSeconds`（既定 3600 秒）以内であればネットワークへ一切アクセスしません。
    - TTL 超過時・初回・`--force` 指定時のみ GitHub API（`commits/<ref>`）でリモート SHA を確認し、差分があるときだけ `https://github.com/<repo>/archive/<ref>.tar.gz` を取得・展開します（ブランチ名 `main` でも将来のタグ `v1.0.0` でも同一形式で取得可能）。
    - タイムアウト（5 秒 / tarball 15 秒）やオフライン時は警告のみで既存キャッシュを継続利用します（フェイルオープン）。
+   - **版の正本は版のタグ**（`v<数>.<数>.<数>`。sfk 本体の main へのマージごとに `.github/workflows/sfk-version.yml` が付ける）。`VERSION` は手で上げない。`VERSION` は展開済みの目印に使い、版としては使わない（タグが取れないときは `unknown`）。同期がネットワークに出るときだけ、`git ls-remote --tags` の一覧（待つのは 5 秒まで）から展開するコミットに付いた版を調べ、`.sfk/.last-deploy` の `version=` に書きます（付いていない・取れないときは前に調べた結果、それも無ければ `unknown`）。`./.sfk/sfk version` は `<版>（<コミット>）` を出します。
 
 2. **Step 2: Deploy（ワークスペースへのマニフェスト管理コピー）**
    - その PJ / Worktree の `.sfk/.last-deploy` とキャッシュの版を比較し、未展開（新規 clone / 新規 Worktree）・版更新時・展開の欠け（`.sfk/.manifest` に載るファイルが無い、`.sfk/.githooks/` に実行権限が無い）のときに展開します。同版で欠けも無ければ ~50ms で終了します。
