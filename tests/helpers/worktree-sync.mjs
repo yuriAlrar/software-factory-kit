@@ -6,6 +6,9 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { after, afterEach, before } from 'node:test'
+import { waitRelayBg } from './relay-bg.mjs'
+
+export { waitRelayBg }
 
 // 親プロセスの GIT_*・SFK_*・CLAUDE_* を除く（git フックや sfk のフックの中から流された場合に備える）
 for (const k of Object.keys(process.env)) if (/^(GIT_|SFK_|CLAUDE_|CLAUDECODE$)/.test(k)) delete process.env[k]

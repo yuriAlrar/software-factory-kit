@@ -21,6 +21,7 @@ import {
   workingKitCopy,
   writeFile,
   setupWorktreeSync,
+  waitRelayBg,
 } from './helpers/worktree-sync.mjs'
 
 setupWorktreeSync()
@@ -135,6 +136,7 @@ describe('#57 R2 中継（共通フック置き場）', () => {
 
     const ordinary = run('1'.repeat(40))
     assert.equal(ordinary.status, 0)
+    waitRelayBg(commonDir(wt)) // 中継が裏で走らせた同期が終わったあとの状態で確かめる（#100）
     assert.equal(fs.existsSync(path.join(wt, '.sfk/.githooks/post-checkout')), false, '通常のチェックアウトでは引き継がない')
 
     const created = run(ZERO)
