@@ -14,7 +14,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { loadConfig, resolveProjectRoot } from './config.mjs'
+import { loadConfig, parseRemoteUrl, resolveProjectRoot } from './config.mjs'
 
 /** 観点（ページの並び順） */
 export const SECTIONS = [
@@ -39,11 +39,8 @@ export const sectionPage = key => `Review-knowledge-${key}`
  * @param {string} fallbackName
  */
 export function repoSlugOf(remoteUrl, fallbackName = 'project') {
-  if (remoteUrl) {
-    const cleaned = remoteUrl.trim().replace(/\.git$/, '')
-    const match = /[:/]([^/:]+\/[^/:]+)$/.exec(cleaned)
-    if (match) return match[1].replace(/[^A-Za-z0-9._-]+/g, '-')
-  }
+  const parsed = parseRemoteUrl(remoteUrl)
+  if (parsed) return `${parsed.owner}/${parsed.repo}`.replace(/[^A-Za-z0-9._-]+/g, '-')
   return fallbackName.replace(/[^A-Za-z0-9._-]+/g, '-') || 'project'
 }
 
