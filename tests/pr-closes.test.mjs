@@ -161,7 +161,7 @@ describe('#55 R3 check-pr.mjs（CI の policy ジョブ）', () => {
   })
   it('#55 R3 Closes #12 があれば警告しない', () => {
     const fixture = repoWith(true)
-    const result = checkPr(fixture, { body: 'issue: #12\nCloses #12\n', defaultBranch: 'main' })
+    const result = checkPr(fixture, { body: 'issue: #12\nsfk: v0.2.0（0123456789ab）\nCloses #12\n', defaultBranch: 'main' })
     assert.equal(result.status, 0, result.stdout + result.stderr)
     assert.doesNotMatch(result.stdout, /::warning::/)
   })
@@ -188,7 +188,7 @@ describe('#55 R3 check-pr.mjs（CI の policy ジョブ）', () => {
   })
   it('#55 R5 Refs #12 を明示すれば警告しない', () => {
     const fixture = repoWith(true)
-    const result = checkPr(fixture, { body: 'issue: #12\nRefs #12\n', defaultBranch: 'main' })
+    const result = checkPr(fixture, { body: 'issue: #12\nsfk: v0.2.0（0123456789ab）\nRefs #12\n', defaultBranch: 'main' })
     assert.equal(result.status, 0, result.stdout + result.stderr)
     assert.doesNotMatch(result.stdout, /::warning::/)
   })

@@ -101,7 +101,9 @@ describe('init / sync / sfk CLI / Worktree / Git hooks E2E', () => {
 
     // ./.sfk/sfk status / doctor / version が動作すること
     const ver = execFileSync(path.join(repo, '.sfk/sfk'), ['version'], { cwd: repo, env: cleanEnv(), encoding: 'utf8' }).trim()
-    assert.equal(ver, fs.readFileSync(path.join(KIT_ROOT, 'VERSION'), 'utf8').trim())
+    // #73 R7: 版の表記は「<版>（<コミット>）」。VERSION の中身（0.1.0）は版として出さない
+    assert.match(ver, /^(v\d+\.\d+\.\d+|unknown)（[0-9a-f]{12}）$/)
+    assert.ok(!ver.includes(fs.readFileSync(path.join(KIT_ROOT, 'VERSION'), 'utf8').trim()))
 
     const sfkStatus = execFileSync(path.join(repo, '.sfk/sfk'), ['status'], { cwd: repo, env: cleanEnv(), encoding: 'utf8' })
     // #57 R9: git が使うフックの置き場（共通フック置き場）と、sfk の中継かどうかを出す

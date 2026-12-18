@@ -30,7 +30,7 @@ jobs:
     steps:
       - name: Checkout target repository (SHA-1)
         if: ${{ !inputs.checkout-sha256 }}
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
@@ -49,7 +49,7 @@ jobs:
           git fetch origin "${HEAD_SHA}" "${BASE_REF}"
           git checkout --detach "${HEAD_SHA}"
 
-      # software-factory-kit は SHA-256 リポジトリのため actions/checkout@v4 に依存せず tarball で取得する（#6）
+      # software-factory-kit は SHA-256 リポジトリのため actions/checkout に依存せず tarball で取得する（#6）
       - name: Fetch software-factory-kit
         env:
           SFK_REF: ${{ inputs.sfk-ref }}
@@ -60,9 +60,11 @@ jobs:
             "https://github.com/yuriAlrar/software-factory-kit/archive/${SFK_REF}.tar.gz" \
             | tar -xz -C .sfk-ci-kit --strip-components=1
 
-      - uses: actions/setup-node@v4
+      # 対象 PJ の package.json に packageManager があると setup-node が自動でキャッシュを効かせるため、明示的に止める（#40）
+      - uses: actions/setup-node@v7
         with:
           node-version: ${{ inputs.node-version }}
+          package-manager-cache: false
 
       - name: Run sfk policy check
         env:

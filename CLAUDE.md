@@ -31,6 +31,7 @@
 - `sync/`: 2 段階同期（`sync.sh`）・配置（`deploy.sh`）・初期化（`init.sh`）・フックランナー本体（`run-hook.sh`）
 - `templates/`: 導入先 PJ 向けテンプレートとプリセット（`nuxt` / `python` / `monorepo`）
 - `tools/`: 将来のソフトウェアファクトリー用ツール拡張領域
+- `.github/scripts/tag-version.sh`: sfk 本体の版付け（main への push で版のタグと Release を作る。導入先へは展開されない）
 - `tests/`: `node --test` による単体・フック契約・E2E テスト
 
 ---
@@ -65,4 +66,4 @@ find . -name '*.json' -not -path './.git/*' -not -path './.sfk/*' -exec sh -c 'j
 - **シェルのガードは判定できない構文を拒否側に倒す**: 自前のシェル解析（`guard-command.mjs` 等）で作業ディレクトリや対象パスを決めきれない構文（解決できない `cd`、予約語・`{ }`・`case`・コメントなど対応が確かでない形）は、許可ではなく拒否側に倒す。誤検知を減らす除外を足すときは、先に issue の仕様を直す。
 - **実行権限**: 新規追加した `.sh`・`bin/sfk`・`templates/sfk/{sfk,run-hook.sh}`・`templates/githooks/*`・`scripts/**/*.mjs` には `chmod +x` を付与する。
 - **テストの隔離**: テストでは一時ディレクトリと `SFK_LOCAL_SOURCE` / `SFK_CACHE_DIR` / `SFK_OFFLINE` を使い、開発者の `$HOME/.cache` や実 GitHub ネットワークに依存させない。親プロセスの `GIT_*` 環境変数も除去する。
-- **SHA-256 リポジトリ**: 本リポジトリは Git SHA-256 オブジェクト形式のため、GitHub Actions では `actions/checkout@v4` を直接本リポジトリへ使わず、`git init --object-format=sha256` または `archive/<ref>.tar.gz` 取得を使う。
+- **SHA-256 リポジトリ**: 本リポジトリは Git SHA-256 オブジェクト形式のため、GitHub Actions では `actions/checkout` を直接本リポジトリへ使わず、`git init --object-format=sha256` または `archive/<ref>.tar.gz` 取得を使う。

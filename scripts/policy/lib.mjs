@@ -282,3 +282,14 @@ export function judgeClosingKeyword({ body, issue, baseRef, defaultBranch }) {
   if (closesIssue(body ?? '', issue) || refsIssue(body ?? '', issue)) return null
   return `デフォルトブランチ（${defaultBranch}）宛ての PR の本文に「Closes #${issue}」がありません。このままマージしても issue #${issue} は閉じません。本文に「Closes #${issue}」の行を足す（issue を複数の PR に分けていて閉じたくないときは「Refs #${issue}」と書く）。`
 }
+
+/** PR の本文に版の行が無いときの警告の文言（pre-pr.sh の SFK_VERSION_LINE_WARNING と同じ） */
+export const VERSION_LINE_WARNING = 'PR の本文に sfk の版の行がありません。本文に「sfk: <.sfk/sfk version の出力>」の行を書く。'
+
+/**
+ * PR の本文に、sfk の版の行があるか。行の頭（前の空白は可）が `sfk:` で、そのあとに空白でない文字が 1 つ以上ある行。値の形は確かめない。
+ * @param {string} text
+ */
+export function hasVersionLine(text) {
+  return /^[^\S\r\n]*sfk:[^\S\r\n]*\S/m.test(text)
+}

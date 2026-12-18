@@ -8,7 +8,7 @@
  */
 import fs from 'node:fs'
 import { git, lines, loadPolicy, lookupIssue, repoRoot, runCustomChecks } from './git.mjs'
-import { issueNumberOf, judgeClosingKeyword, judgeCochange, judgeIssueLookup, judgeRetiredFiles, judgeSpecFiles, mentionsIssue, readTrailers, specsDirOf } from './lib.mjs'
+import { VERSION_LINE_WARNING, hasVersionLine, issueNumberOf, judgeClosingKeyword, judgeCochange, judgeIssueLookup, judgeRetiredFiles, judgeSpecFiles, mentionsIssue, readTrailers, specsDirOf } from './lib.mjs'
 import { buildSpecChanges, collectSpecChanges, existsAt, judgePrSpecSection, judgeRequirementCollisions, judgeSpecIndexTexts } from './specs.mjs'
 
 function readArgs(argv) {
@@ -62,6 +62,8 @@ function main(argv) {
     const closing = judgeClosingKeyword({ body, issue, baseRef: args['base-ref'] ?? null, defaultBranch: defaultBranchOf(args['default-branch'], root) })
     if (closing !== null) warnings.push(closing)
   }
+
+  if (!hasVersionLine(body)) warnings.push(VERSION_LINE_WARNING)
 
   const allChangedFiles = new Set()
   for (const sha of commits) {
