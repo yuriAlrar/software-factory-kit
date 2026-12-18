@@ -129,77 +129,122 @@ export function findTypeMismatches(raw) {
 }
 
 /**
+ * 語が自前では読めない（シェルの展開や構文に頼る）か。
+ * `~`・`$`・バッククォートを含む語、先頭の `(`・`{`、末尾の `)`・`}`、閉じない引用符（空白を含む引用など）。
+ * 読めない語は確かめず INFO に倒す（R8。誤った WARN を出さない）。
+ */
+function isOpaqueWord(word) {
+  if (/[$`]/.test(word) || word.startsWith('~')) return true
+  if (/^[({]/.test(word) || /[)}]$/.test(word)) return true
+  const singles = (word.match(/'/g) || []).length
+  const doubles = (word.match(/"/g) || []).length
+  return singles % 2 !== 0 || doubles % 2 !== 0
+}
+
+/**
  * コマンド文字列をシェルの区切り（`&&`・`||`・`;`・`|`・改行）で分け、各区切りを語に分ける。
- * 引用符は外すだけの簡易な分割（sfk が確かめたい `npm run <x>` と先頭のコマンドを取り出せればよい）。
+ * 語は `{ text, opaque }`。text は引用符を外したもの、opaque は自前で読めない語（isOpaqueWord）。
+ * 区切りの先頭のサブシェル・グループの開き（`(cd` の `(`、単独の `(`・`{`）は外して中のコマンドを読む。
+ * sfk が確かめたい `npm run <x>` と先頭のコマンドを取り出せればよい簡易な分割で、読めないものは opaque に倒す。
  * @param {string} command
- * @returns {string[][]}
+ * @returns {Array<Array<{ text: string, opaque: boolean }>>}
  */
 export function splitCommand(command) {
   return String(command)
     .split(/&&|\|\||[;|\n]/)
-    .map(seg => seg.trim().split(/\s+/).filter(Boolean).map(tok => tok.replace(/^(['"])(.*)\1$/, '$2')))
+    .map((seg) => {
+      const words = seg.trim().split(/\s+/).filter(Boolean)
+      while (words.length > 0 && /^[({]+$/.test(words[0])) words.shift()
+      if (words.length > 0) words[0] = words[0].replace(/^\(+/, '')
+      if (words.length > 0 && words[0] === '') words.shift()
+      return words.map(word => ({
+        text: word.replace(/^(['"])(.*)\1$/, '$2'),
+        opaque: isOpaqueWord(word),
+      }))
+    })
     .filter(tokens => tokens.length > 0)
 }
 
-/** 先頭の `VAR=value` を飛ばした語の並び */
+/** 先頭の `VAR=value` を飛ばした語の並び（値が読めない代入も代入として飛ばす） */
 function withoutAssignments(tokens) {
   let i = 0
-  while (i < tokens.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[i])) i++
+  while (i < tokens.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[i].text)) i++
   return tokens.slice(i)
 }
 
 /**
- * R5: コマンドの先頭のコマンド名（先頭の環境変数の代入は飛ばす）。無ければ null。
+ * R5: コマンドの先頭のコマンド名（先頭の環境変数の代入は飛ばす）。
+ * 読めれば `{ name }`、自前で読めない語（`~/…`・`$HOME/…` など）なら `{ unverifiable: true, word }`、無ければ null。
  * @param {string} command
+ * @returns {{ name: string } | { unverifiable: true, word: string } | null}
  */
 export function leadingCommand(command) {
   const first = splitCommand(command)[0]
   if (!first) return null
-  return withoutAssignments(first)[0] ?? null
+  const head = withoutAssignments(first)[0]
+  if (!head) return null
+  return head.opaque ? { unverifiable: true, word: head.text } : { name: head.text }
 }
 
 const NPM_OTHER_DIR_FLAGS = new Set(['--prefix', '-C', '-w', '--workspace'])
 
 /**
  * R2: コマンドに含まれる npm スクリプトの呼び出し。
- * 戻り値の各要素は `{ script }`（確かめられる）か `{ unverifiable: true }`（別ディレクトリの package.json を使う）。
+ * 戻り値の各要素は `{ script }`（確かめられる）か `{ unverifiable: 'otherDir' | 'opaque' }`
+ * （別ディレクトリの package.json を使う / スクリプト名などを自前で読めない）。
  * @param {string} command
- * @returns {Array<{ script: string } | { unverifiable: true }>}
+ * @returns {Array<{ script: string } | { unverifiable: 'otherDir' | 'opaque' }>}
  */
 export function npmScriptRefs(command) {
   const refs = []
   let changedDir = false
   for (const raw of splitCommand(command)) {
     const tokens = withoutAssignments(raw)
-    if (tokens[0] === 'cd' || tokens[0] === 'pushd') {
+    if (tokens.length === 0) continue
+    // 読めない先頭のコマンドは cd かもしれないため、以降は別ディレクトリとみなす（WARN にしない側に倒す）
+    if (tokens[0].opaque || tokens[0].text === 'cd' || tokens[0].text === 'pushd') {
       changedDir = true
       continue
     }
-    if (tokens[0] !== 'npm') continue
+    if (tokens[0].text !== 'npm') continue
     const rest = tokens.slice(1)
-    const otherDir = changedDir || rest.some(t => NPM_OTHER_DIR_FLAGS.has(t) || t === '--workspaces' || t === '-ws' || /^--(prefix|workspace)=/.test(t))
+    const otherDir = changedDir || rest.some(t => NPM_OTHER_DIR_FLAGS.has(t.text) || t.text === '--workspaces' || t.text === '-ws' || /^--(prefix|workspace)=/.test(t.text))
     // 値を取るオプション（--prefix <dir> など）の値をサブコマンドと取り違えない
     let sub = -1
+    let opaque = false
     for (let i = 0; i < rest.length; i++) {
-      if (NPM_OTHER_DIR_FLAGS.has(rest[i])) {
+      if (rest[i].opaque) {
+        opaque = true
+        break
+      }
+      if (NPM_OTHER_DIR_FLAGS.has(rest[i].text)) {
         i++
         continue
       }
-      if (!rest[i].startsWith('-')) {
+      if (!rest[i].text.startsWith('-')) {
         sub = i
         break
       }
     }
+    if (opaque) {
+      refs.push({ unverifiable: otherDir ? 'otherDir' : 'opaque' })
+      continue
+    }
     if (sub === -1) continue
     let script = null
-    if (rest[sub] === 'run' || rest[sub] === 'run-script') {
-      script = rest.slice(sub + 1).find(t => !t.startsWith('-')) ?? null
+    if (rest[sub].text === 'run' || rest[sub].text === 'run-script') {
+      const name = rest.slice(sub + 1).find(t => t.opaque || !t.text.startsWith('-'))
+      if (name?.opaque) {
+        refs.push({ unverifiable: otherDir ? 'otherDir' : 'opaque' })
+        continue
+      }
+      script = name?.text ?? null
     }
-    else if (rest[sub] === 'test' || rest[sub] === 't') {
+    else if (rest[sub].text === 'test' || rest[sub].text === 't') {
       script = 'test'
     }
     if (script === null) continue
-    refs.push(otherDir ? { unverifiable: true } : { script })
+    refs.push(otherDir ? { unverifiable: 'otherDir' } : { script })
   }
   return refs
 }
@@ -277,7 +322,10 @@ function checkNpmScripts(root, commands) {
     if (typeof command !== 'string' || command.trim() === '') continue
     for (const ref of npmScriptRefs(command)) {
       if ('unverifiable' in ref) {
-        findings.push({ level: 'INFO', code: 'R2', message: `commands.${key} は別のディレクトリの package.json を使うため、npm スクリプトの有無を確かめませんでした（${command}）` })
+        const reason = ref.unverifiable === 'otherDir'
+          ? '別のディレクトリの package.json を使う'
+          : 'npm スクリプトの名前がシェルの展開（~・$・バッククォート）や括弧・引用符に頼っていて読めない'
+        findings.push({ level: 'INFO', code: 'R2', message: `commands.${key} は${reason}ため、npm スクリプトの有無を確かめませんでした（${command}）` })
         continue
       }
       loadPkg()
@@ -304,8 +352,13 @@ function checkLeadingCommands(root, commands, env) {
   for (const key of COMMAND_KEYS) {
     const command = commands[key]
     if (typeof command !== 'string' || command.trim() === '') continue
-    const name = leadingCommand(command)
-    if (name === null) continue
+    const head = leadingCommand(command)
+    if (head === null) continue
+    if ('unverifiable' in head) {
+      findings.push({ level: 'INFO', code: 'R5', message: `commands.${key} の先頭のコマンド ${head.word} はシェルの展開（~・$・バッククォート）や括弧・引用符に頼っていて読めないため、見つかるかを確かめませんでした（${command}）` })
+      continue
+    }
+    const name = head.name
     if (!cache.has(name)) {
       const r = spawnSync('sh', ['-c', 'command -v "$1" >/dev/null 2>&1', 'sh', name], { cwd: root, env: cleanGitEnv(env) })
       cache.set(name, r.error ? null : r.status === 0)
@@ -369,6 +422,16 @@ function checkDocsDir(root, raw) {
   return [{ level: 'WARN', code: 'R6', message: `project.docsDir のディレクトリがありません（${docsDir}）。.sfk/config.json を PJ のドキュメントの置き場に合わせてください` }]
 }
 
+/**
+ * remote の URL から `owner/repo` を取り出す（scripts/review-knowledge.mjs の repoSlugOf と同じ決め方）。読めなければ null。
+ * @param {string | null | undefined} remoteUrl
+ */
+export function repoNameOf(remoteUrl) {
+  if (!remoteUrl) return null
+  const match = /[:/]([^/:]+\/[^/:]+)$/.exec(String(remoteUrl).trim().replace(/\.git$/, ''))
+  return match ? match[1] : null
+}
+
 /** R4: GitHub 側で Wiki が有効か */
 function checkWiki(root, raw, env) {
   const enabled = getPath(raw, 'wiki.enabled')
@@ -377,7 +440,10 @@ function checkWiki(root, raw, env) {
   if (env.SFK_OFFLINE === '1') return skip('SFK_OFFLINE=1 の')
   const remote = spawnSync('git', ['remote', 'get-url', 'origin'], { cwd: root, encoding: 'utf8', env: cleanGitEnv(env) })
   if (remote.error || remote.status !== 0) return skip('origin が無い')
-  const r = spawnSync('gh', ['repo', 'view', '--json', 'hasWikiEnabled', '--jq', '.hasWikiEnabled'], {
+  // フォーク構成などで gh が別のリポジトリを選ばないよう、origin の owner/repo を明示する
+  const repo = repoNameOf(remote.stdout)
+  if (repo === null) return skip('origin の URL から owner/repo を読めない')
+  const r = spawnSync('gh', ['repo', 'view', repo, '--json', 'hasWikiEnabled', '--jq', '.hasWikiEnabled'], {
     cwd: root,
     encoding: 'utf8',
     env: { ...cleanGitEnv(env), GH_PROMPT_DISABLED: '1', NO_COLOR: '1' },

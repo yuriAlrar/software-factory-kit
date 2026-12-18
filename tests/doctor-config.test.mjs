@@ -1,146 +1,12 @@
 import assert from 'node:assert/strict'
-import { execFileSync, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
-import { after, afterEach, before, describe, it } from 'node:test'
+import { describe, it } from 'node:test'
 
-import { diagnoseConfig } from '../scripts/doctor-config.mjs'
+import { CONFIG_SCHEMA, leadingCommand, npmScriptRefs, repoNameOf } from '../scripts/doctor-config.mjs'
+import { cfg, fakeGhDir, infos, KIT_ROOT, makePlainDir, makeRepo, pathWithGh, pathWithoutGh, run, warns } from './helpers/doctor-config.mjs'
 
-const KIT_ROOT = path.resolve(import.meta.dirname, '..')
-const SFK_BIN = path.join(KIT_ROOT, 'bin/sfk')
-const tempDirs = []
-const seedDirs = []
-
-/** 親の GIT_*・SFK_*・CLAUDE_* を除いた環境 */
-function cleanEnv(extra = {}) {
-  const env = {}
-  for (const [k, v] of Object.entries(process.env)) {
-    if (!/^(GIT_|SFK_|CLAUDE_|CLAUDECODE$)/.test(k)) env[k] = v
-  }
-  return { ...env, ...extra }
-}
-
-function makeTempDir(prefix) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix))
-  tempDirs.push(dir)
-  return dir
-}
-
-function git(args, cwd) {
-  return execFileSync('git', args, { cwd, env: cleanEnv(), encoding: 'utf8', stdio: 'pipe' })
-}
-
-function which(name) {
-  const r = spawnSync('sh', ['-c', 'command -v "$1"', 'sh', name], { env: cleanEnv(), encoding: 'utf8' })
-  return r.status === 0 ? r.stdout.trim() : null
-}
-
-/**
- * 偽の gh を置いたディレクトリを作る。
- * wiki: 'true' | 'false'（hasWikiEnabled の答え）/ 'fail'（未認証などで失敗）
- * 呼ばれたら calls ファイルに引数を書く。
- */
-function fakeGhDir(wiki) {
-  const dir = makeTempDir('sfk-cfg-bin-')
-  const calls = path.join(dir, 'calls')
-  const body = wiki === 'fail'
-    ? `#!/bin/sh\necho "$@" >> '${calls}'\necho 'not logged in' >&2\nexit 1\n`
-    : `#!/bin/sh\necho "$@" >> '${calls}'\necho '${wiki}'\n`
-  fs.writeFileSync(path.join(dir, 'gh'), body, { mode: 0o755 })
-  return { dir, calls }
-}
-
-/** gh を含まない PATH（git・node・jq と /bin・/usr/bin だけ） */
-function pathWithoutGh() {
-  const dir = makeTempDir('sfk-cfg-nogh-')
-  for (const name of ['git', 'jq']) {
-    const real = which(name)
-    if (real) fs.symlinkSync(real, path.join(dir, name))
-  }
-  fs.symlinkSync(process.execPath, path.join(dir, 'node'))
-  const parts = [dir, '/bin', '/usr/bin'].filter(p => !fs.existsSync(path.join(p, 'gh')) || p === dir)
-  return parts.join(path.delimiter)
-}
-
-/**
- * origin の形ごとの種のリポジトリ（git の起動が遅いため、1 回だけ作ってテストごとに写す）。
- * key: 'main' | 'main,staging' | 'none'（origin なし） | 'unfetched'（origin はあるが追跡ブランチなし）
- */
-const seeds = new Map()
-
-function makeSeed(key) {
-  const base = makeTempDir('sfk-cfg-seed-')
-  const repo = path.join(base, 'repo')
-  fs.mkdirSync(repo)
-  git(['init', '-b', 'main'], repo)
-  git(['config', 'user.email', 't@example.com'], repo)
-  git(['config', 'user.name', 'T'], repo)
-  fs.writeFileSync(path.join(repo, 'README'), 'x\n')
-  git(['add', '-A'], repo)
-  git(['commit', '-m', 'init'], repo)
-  if (key !== 'none') {
-    const bare = path.join(base, 'origin.git')
-    git(['init', '--bare', '-b', 'main', bare], base)
-    git(['remote', 'add', 'origin', bare], repo)
-    const branches = key === 'unfetched' ? ['main'] : key.split(',')
-    for (const b of branches) git(['push', '-q', 'origin', `HEAD:refs/heads/${b}`], repo)
-    if (key === 'unfetched') {
-      for (const ref of git(['for-each-ref', '--format=%(refname)', 'refs/remotes/'], repo).split('\n').filter(Boolean)) git(['update-ref', '-d', ref], repo)
-    }
-    else {
-      git(['fetch', '-q', 'origin'], repo)
-    }
-  }
-  return repo
-}
-
-before(() => {
-  for (const key of ['main', 'main,staging', 'none', 'unfetched']) seeds.set(key, makeSeed(key))
-  // 種は afterEach で消さない
-  seedDirs.push(...tempDirs.splice(0))
-})
-
-after(() => {
-  while (seedDirs.length > 0) fs.rmSync(seedDirs.pop(), { recursive: true, force: true })
-})
-
-/**
- * 導入先に見立てたリポジトリを作る（種を写す）。
- * @param {{ config?: object | string, origin?: 'main' | 'main,staging' | 'none' | 'unfetched', files?: Record<string, string>, dirs?: string[] }} options
- */
-function makeRepo({ config = {}, origin = 'main', files = {}, dirs = [] } = {}) {
-  const repo = path.join(makeTempDir('sfk-cfg-'), 'repo')
-  fs.cpSync(seeds.get(origin), repo, { recursive: true })
-  fs.mkdirSync(path.join(repo, '.sfk'), { recursive: true })
-  fs.writeFileSync(path.join(repo, '.sfk/config.json'), typeof config === 'string' ? config : JSON.stringify(config, null, 2))
-  for (const d of dirs) fs.mkdirSync(path.join(repo, d), { recursive: true })
-  for (const [rel, content] of Object.entries(files)) {
-    fs.mkdirSync(path.dirname(path.join(repo, rel)), { recursive: true })
-    fs.writeFileSync(path.join(repo, rel), content)
-  }
-  return repo
-}
-
-/** 既定は Wiki を見ない（wiki.enabled: false）設定に、渡したものを重ねる */
-function cfg(over = {}) {
-  return { wiki: { enabled: false }, ...over }
-}
-
-function run(repo, env = {}) {
-  return diagnoseConfig(repo, { env: cleanEnv(env) })
-}
-
-function warns(findings, code) {
-  return findings.filter(f => f.level === 'WARN' && f.code === code)
-}
-function infos(findings, code) {
-  return findings.filter(f => f.level === 'INFO' && f.code === code)
-}
-
-afterEach(() => {
-  while (tempDirs.length > 0) fs.rmSync(tempDirs.pop(), { recursive: true, force: true })
-})
+// bin/sfk doctor を丸ごと流す結合の形は tests/doctor-config-cli.test.mjs に分けている（並列に流すため）。
 
 describe('#4 R1 宛先・リリースブランチが origin にあるか', () => {
   it('#4 R1: origin に無い releaseBranches の要素を WARN にし、あるものは名前に出さない', () => {
@@ -243,15 +109,16 @@ describe('#4 R4 GitHub 側で Wiki が有効か', () => {
   it('#4 R4: wiki.enabled が true で GitHub 側の Wiki が無効なら WARN にする', () => {
     const repo = makeRepo({ config: { wiki: { enabled: true } } })
     const gh = fakeGhDir('false')
-    const f = run(repo, { PATH: `${gh.dir}${path.delimiter}${process.env.PATH}` })
+    const f = run(repo, { PATH: pathWithGh(gh) })
     assert.equal(warns(f, 'R4').length, 1)
-    assert.match(fs.readFileSync(gh.calls, 'utf8'), /hasWikiEnabled/)
+    // フォーク構成で別のリポジトリを見ないよう、origin の owner/repo を明示して渡す
+    assert.match(fs.readFileSync(gh.calls, 'utf8'), /^repo view [^/\s]+\/origin --json hasWikiEnabled/m)
   })
 
   it('#4 R4: GitHub 側の Wiki が有効なら WARN を出さない', () => {
     const repo = makeRepo({ config: { wiki: { enabled: true } } })
     const gh = fakeGhDir('true')
-    const f = run(repo, { PATH: `${gh.dir}${path.delimiter}${process.env.PATH}` })
+    const f = run(repo, { PATH: pathWithGh(gh) })
     assert.equal(warns(f, 'R4').length, 0)
     assert.ok(f.some(x => x.level === 'OK' && x.code === 'R4'))
   })
@@ -259,7 +126,7 @@ describe('#4 R4 GitHub 側で Wiki が有効か', () => {
   it('#4 R4: wiki.enabled が false なら gh を呼ばない', () => {
     const repo = makeRepo({ config: { wiki: { enabled: false } } })
     const gh = fakeGhDir('false')
-    const f = run(repo, { PATH: `${gh.dir}${path.delimiter}${process.env.PATH}` })
+    const f = run(repo, { PATH: pathWithGh(gh) })
     assert.equal(f.filter(x => x.code === 'R4').length, 0)
     assert.ok(!fs.existsSync(gh.calls))
   })
@@ -267,7 +134,7 @@ describe('#4 R4 GitHub 側で Wiki が有効か', () => {
   it('#4 R4 R8: gh が失敗する（未認証・不通）ときは WARN にせず INFO で飛ばす', () => {
     const repo = makeRepo({ config: { wiki: { enabled: true } } })
     const gh = fakeGhDir('fail')
-    const f = run(repo, { PATH: `${gh.dir}${path.delimiter}${process.env.PATH}` })
+    const f = run(repo, { PATH: pathWithGh(gh) })
     assert.equal(warns(f, 'R4').length, 0)
     assert.equal(infos(f, 'R4').length, 1)
   })
@@ -282,7 +149,7 @@ describe('#4 R4 GitHub 側で Wiki が有効か', () => {
   it('#4 R4 R8: SFK_OFFLINE=1 のときは gh を呼ばず INFO で飛ばす', () => {
     const repo = makeRepo({ config: { wiki: { enabled: true } } })
     const gh = fakeGhDir('false')
-    const f = run(repo, { PATH: `${gh.dir}${path.delimiter}${process.env.PATH}`, SFK_OFFLINE: '1' })
+    const f = run(repo, { PATH: pathWithGh(gh), SFK_OFFLINE: '1' })
     assert.equal(warns(f, 'R4').length, 0)
     assert.equal(infos(f, 'R4').length, 1)
     assert.ok(!fs.existsSync(gh.calls))
@@ -291,7 +158,7 @@ describe('#4 R4 GitHub 側で Wiki が有効か', () => {
   it('#4 R4 R8: origin が無いときは gh を呼ばず INFO で飛ばす', () => {
     const repo = makeRepo({ origin: 'none', config: { wiki: { enabled: true } } })
     const gh = fakeGhDir('false')
-    const f = run(repo, { PATH: `${gh.dir}${path.delimiter}${process.env.PATH}` })
+    const f = run(repo, { PATH: pathWithGh(gh) })
     assert.equal(warns(f, 'R4').length, 0)
     assert.equal(infos(f, 'R4').length, 1)
     assert.ok(!fs.existsSync(gh.calls))
@@ -357,48 +224,76 @@ describe('#4 R7 既知のキーの型', () => {
   it('#4 R7: 型がすべて合っていれば WARN を出さない', () => {
     const tpl = JSON.parse(fs.readFileSync(path.join(KIT_ROOT, 'templates/sfk/config.json'), 'utf8'))
     const repo = makeRepo({ config: tpl })
-    assert.equal(warns(run(repo), 'R7').length, 0)
+    // テンプレートは wiki.enabled: true のため、本物の gh を起動しないよう SFK_OFFLINE=1 で隔離する
+    assert.equal(warns(run(repo, { SFK_OFFLINE: '1' }), 'R7').length, 0)
   })
 })
 
-describe('#4 R8 doctor から使う（フェイルオープン）', () => {
-  function doctor(repo, env) {
-    const r = spawnSync('bash', [SFK_BIN, 'doctor'], { cwd: repo, env: cleanEnv({ SFK_PROJECT_ROOT: repo, ...env }), encoding: 'utf8' })
-    return { out: r.stdout, code: r.status }
-  }
-
-  it('#4 R1〜R4 R8: 4 つのずれを含む config で doctor を流すと、それぞれ WARN が出て、終了コードは変わらない', () => {
-    const pkg = JSON.stringify({ scripts: { test: 'node --test' } })
-    const drift = {
-      git: { defaultBaseBranch: 'staging', releaseBranches: ['main'] },
-      commands: { test: 'npm test', lint: 'npm run lint', testWatchPaths: ['nowhere/'] },
-      wiki: { enabled: true },
-    }
-    const clean = {
-      git: { defaultBaseBranch: 'main', releaseBranches: ['main'] },
-      commands: { test: 'npm test', testWatchPaths: ['README'] },
-      wiki: { enabled: true },
-    }
-    const bad = makeRepo({ files: { 'package.json': pkg }, config: drift })
-    const good = makeRepo({ files: { 'package.json': pkg }, config: clean })
-    const badGh = fakeGhDir('false')
-    const goodGh = fakeGhDir('true')
-    const b = doctor(bad, { PATH: `${badGh.dir}${path.delimiter}${process.env.PATH}` })
-    const g = doctor(good, { PATH: `${goodGh.dir}${path.delimiter}${process.env.PATH}` })
-    assert.match(b.out, /\[WARN\] git\.defaultBaseBranch・git\.releaseBranches のブランチが origin にありません: staging/)
-    assert.match(b.out, /\[WARN\] commands\.lint の npm スクリプト lint が package\.json の scripts にありません/)
-    assert.match(b.out, /\[WARN\] commands\.testWatchPaths に実在しないパスがあります: nowhere\//)
-    assert.match(b.out, /\[WARN\] wiki\.enabled が true ですが、GitHub 側で Wiki が無効です/)
-    assert.equal(b.code, g.code)
-    assert.doesNotMatch(g.out, /origin にありません|scripts にありません|実在しないパス|Wiki が無効/)
+describe('#4 R8 自前で読めない語は確かめず INFO に倒す', () => {
+  it('#4 R5 R8: (cd は cd として読み、~/…・$VAR/… で始まるコマンドは読めないものとして返す', () => {
+    assert.deepEqual(leadingCommand('(cd web && npm run build)'), { name: 'cd' })
+    assert.deepEqual(leadingCommand('~/scripts/t.sh'), { unverifiable: true, word: '~/scripts/t.sh' })
+    assert.deepEqual(leadingCommand('$HOME/scripts/t.sh --x'), { unverifiable: true, word: '$HOME/scripts/t.sh' })
+    assert.deepEqual(leadingCommand('`which node` t.js'), { unverifiable: true, word: '`which' })
+    assert.deepEqual(leadingCommand('CI=1 node --test'), { name: 'node' })
   })
 
-  it('#4 R8: origin も gh も無い環境でも doctor は最後まで流れ、確かめられない項目を [INFO] で示す', () => {
-    const repo = makeRepo({ origin: 'none', config: { git: { defaultBaseBranch: 'develop' }, wiki: { enabled: true } } })
-    const r = doctor(repo, { PATH: pathWithoutGh() })
-    assert.match(r.out, /\[INFO\] origin が無いため、宛先・リリースブランチ/)
-    assert.match(r.out, /\[INFO\] .*Wiki が有効か/)
-    assert.match(r.out, /--- 結果: OK \d+ \/ WARN \d+ \/ NG 0 ---/)
-    assert.equal(r.code, 0)
+  it('#4 R2 R8: (cd …) の後ろの npm・引用した $X・閉じない引用符・末尾の ) はスクリプト名として読まない', () => {
+    assert.deepEqual(npmScriptRefs('(cd web && npm run build)'), [{ unverifiable: 'otherDir' }])
+    assert.deepEqual(npmScriptRefs('npm run "$SCRIPT"'), [{ unverifiable: 'opaque' }])
+    assert.deepEqual(npmScriptRefs('npm run "a b"'), [{ unverifiable: 'opaque' }])
+    assert.deepEqual(npmScriptRefs('(npm run build)'), [{ unverifiable: 'opaque' }])
+    assert.deepEqual(npmScriptRefs('npm run lint && npm test'), [{ script: 'lint' }, { script: 'test' }])
+  })
+
+  it('#4 R2 R5 R8: シェルなら動く形は WARN にせず INFO で飛ばす', () => {
+    const dir = makePlainDir({
+      files: { 'package.json': JSON.stringify({ scripts: { test: 'node --test' } }) },
+      config: cfg({ commands: {
+        test: '(cd web && npm run build)',
+        testChanged: '~/scripts/t.sh',
+        lint: '$HOME/scripts/t.sh',
+        typecheck: 'npm run "$SCRIPT"',
+      } }),
+    })
+    const f = run(dir)
+    assert.deepEqual(f.filter(x => x.level === 'WARN'), [])
+    assert.equal(infos(f, 'R2').length, 2)
+    const r5 = infos(f, 'R5')
+    assert.equal(r5.length, 2)
+    assert.ok(r5.some(x => /commands\.testChanged/.test(x.message)))
+    assert.ok(r5.some(x => /commands\.lint/.test(x.message)))
+  })
+})
+
+describe('#4 R4 origin の owner/repo', () => {
+  it('#4 R4: ssh・https の URL から owner/repo を取り出し、読めなければ null', () => {
+    assert.equal(repoNameOf('git@github.com:owner/repo.git\n'), 'owner/repo')
+    assert.equal(repoNameOf('https://github.com/owner/repo'), 'owner/repo')
+    assert.equal(repoNameOf('repo'), null)
+    assert.equal(repoNameOf(''), null)
+  })
+})
+
+describe('#4 R7 docs/config-reference.md の表と型の表', () => {
+  it('#4 R7: docs/config-reference.md の表のキーと CONFIG_SCHEMA のキーが一致する', () => {
+    const doc = fs.readFileSync(path.join(KIT_ROOT, 'docs/config-reference.md'), 'utf8')
+    const keys = new Set()
+    let section = null
+    for (const line of doc.split('\n')) {
+      const heading = /^## `([A-Za-z]+)`\s*$/.exec(line)
+      if (heading) {
+        section = heading[1]
+        keys.add(section)
+        continue
+      }
+      if (/^#{1,2} /.test(line)) section = null
+      const row = /^\| `([A-Za-z.]+)` \|/.exec(line)
+      if (section === null || !row) continue
+      // trailers.noIssue のような入れ子は途中のキー（git.trailers）も表のキーに数える
+      const parts = row[1].split('.')
+      for (let i = 1; i <= parts.length; i++) keys.add([section, ...parts.slice(0, i)].join('.'))
+    }
+    assert.deepEqual([...keys].sort(), Object.keys(CONFIG_SCHEMA).sort())
   })
 })

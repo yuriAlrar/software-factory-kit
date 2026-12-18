@@ -9,11 +9,11 @@
 | 確かめること | 合わないとき | 確かめられないとき（`[INFO]`） |
 | --- | --- | --- |
 | `git.defaultBaseBranch`・`git.releaseBranches` に書いたブランチが origin にあるか（手元の追跡ブランチ `origin/*` で見る） | 無いブランチを挙げる | `origin` が無い・追跡ブランチが手元に無い（`git fetch origin` 前） |
-| `commands.*` の `npm run <x>`（`npm test` を含む）の `x` が `package.json` の `scripts` にあるか | 無いスクリプト、または `package.json` が無い | `cd` のあとや `--prefix`・`-w` で別の `package.json` を使う形 |
-| `commands.*` の先頭のコマンドが見つかるか（`command -v`。先頭の `VAR=値` は飛ばす） | 見つからないコマンド | — |
+| `commands.*` の `npm run <x>`（`npm test` を含む）の `x` が `package.json` の `scripts` にあるか | 無いスクリプト、または `package.json` が無い | `cd` のあと（`(cd web && npm run build)` を含む）や `--prefix`・`-w` で別の `package.json` を使う形、スクリプト名などを自前で読めない形（`npm run "$X"` のように `~`・`$`・バッククォート・末尾の `)`・閉じない引用符を含む語） |
+| `commands.*` の先頭のコマンドが見つかるか（`command -v`。先頭の `VAR=値` は飛ばす） | 見つからないコマンド | `sh` を起動できない・先頭のコマンドを自前で読めない形（`~/…`・`$HOME/…` のように `~`・`$`・バッククォートを含む語、末尾の `)`、閉じない引用符）。先頭の `(`・`{` は外して中のコマンドを見る（`(cd web && …)` は `cd`） |
 | `commands.testWatchPaths` の各パスが実在するか | 実在しないパスを挙げる | `*`・`?`・`[` を含むパターン |
 | `project.docsDir` に書いたディレクトリが実在するか | 無いディレクトリ | — |
-| `wiki.enabled` が `true`（既定）のとき、GitHub 側で Wiki が有効か（`gh repo view --json hasWikiEnabled`） | Wiki が無効 | `SFK_OFFLINE=1`・`origin` が無い・`gh` が無い・未認証・ネットワーク不通 |
+| `wiki.enabled` が `true`（既定）のとき、GitHub 側で Wiki が有効か（`gh repo view --json hasWikiEnabled`） | Wiki が無効 | `SFK_OFFLINE=1`・`origin` が無い・origin の URL から `owner/repo` を読めない・`gh` が無い・未認証・ネットワーク不通 |
 | 下の表にあるキーの値の型（`null` と表に無いキーは見ない） | 型の違うキーを挙げる（その設定は効いていません） | — |
 
 ## `kit`
