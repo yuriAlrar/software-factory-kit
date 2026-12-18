@@ -31,6 +31,7 @@
 - `sync/`: 2 段階同期（`sync.sh`）・配置（`deploy.sh`）・初期化（`init.sh`）・フックランナー本体（`run-hook.sh`）
 - `templates/`: 導入先 PJ 向けテンプレートとプリセット（`nuxt` / `python` / `monorepo`）
 - `tools/`: 将来のソフトウェアファクトリー用ツール拡張領域
+- `.github/scripts/tag-version.sh`: sfk 本体の版付け（main への push で版のタグと Release を作る。導入先へは展開されない）
 - `tests/`: `node --test` による単体・フック契約・E2E テスト
 
 ---
