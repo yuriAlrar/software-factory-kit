@@ -174,7 +174,7 @@ export function collectSpecChanges(base, specsDir = DEFAULT_SPECS_DIR, root = re
   })
   if (worktree) {
     const known = new Set(entries.map(entry => entry.file))
-    for (const file of lines(git(['ls-files', '--others', '--exclude-standard', '--', dirArg], root))) {
+    for (const file of lines(git(['ls-files', '--others', '--exclude-standard', '--full-name', '--', dirArg], root))) {
       if (!known.has(file)) entries.push({ status: 'A', file })
     }
   }

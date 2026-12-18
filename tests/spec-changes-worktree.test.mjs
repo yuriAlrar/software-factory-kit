@@ -124,8 +124,11 @@ describe('#56 R1 既定の出力（コミット済みの差分）は変えない
 describe('#56 R2 code-reviewer の手順はレビューの時点で使える指定を使う', () => {
   it('#56 R2 code-reviewer.md は spec-changes --worktree の一覧と issue を突き合わせる手順になっている', () => {
     const text = fs.readFileSync(path.join(KIT_ROOT, 'harness/agents/code-reviewer.md'), 'utf8')
-    const line = text.split('\n').find(l => l.includes('保守する仕様書の変更」が合っているか'))
-    assert.ok(line, '保守する仕様書の突き合わせの項目がある')
-    assert.match(line, /\.sfk\/sfk spec-changes --worktree/)
+    const lines = text.split('\n')
+    const start = lines.findIndex(l => l.includes('保守する仕様書の変更」が合っているか'))
+    assert.ok(start >= 0, '保守する仕様書の突き合わせの項目がある')
+    // 項目の本文と、その子の箇条書き（字下げした行）
+    const block = [lines[start], ...lines.slice(start + 1).filter((l, i, all) => all.slice(0, i + 1).every(x => /^\s+\S/.test(x)))].join('\n')
+    assert.match(block, /\.sfk\/sfk spec-changes --worktree/)
   })
 })
