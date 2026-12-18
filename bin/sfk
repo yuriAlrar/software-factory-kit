@@ -246,8 +246,27 @@ case "$cmd" in
     if [ "$kit_only" -eq 0 ]; then
       latest_upgrader="${PROJECT_ROOT}/.sfk/kit/scripts/upgrade-templates.mjs"
       if [ -f "$latest_upgrader" ] && ensure_node 2>/dev/null; then
+        apply_rc=0
+        changes_file=$(mktemp "${TMPDIR:-/tmp}/sfk-changes.XXXXXX" 2>/dev/null) || changes_file=""
+        [ -n "$changes_file" ] && trap 'rm -f "$changes_file"' EXIT
+        cf_args=()
+        [ -n "$changes_file" ] && cf_args=(--changes-file "$changes_file")
         SFK_PROJECT_ROOT="$PROJECT_ROOT" SFK_KIT_DIR="${PROJECT_ROOT}/.sfk/kit" \
-          node "$latest_upgrader" --apply
+          node "$latest_upgrader" --apply ${cf_args[@]+"${cf_args[@]}"} || apply_rc=$?
+        # シムを作った・書き換えたときは、コミットを案内する（最後の行）。変更の一覧は機械向けのファイルから読む
+        changed_shims=""
+        if [ -n "$changes_file" ] && [ -f "$changes_file" ]; then
+          for shim in .sfk/sync.sh .sfk/sfk .sfk/run-hook.sh; do
+            if grep -Fxq -- "$shim" "$changes_file" 2>/dev/null; then
+              changed_shims="${changed_shims:+${changed_shims}, }${shim}"
+            fi
+          done
+          rm -f "$changes_file"
+        fi
+        if [ -n "$changed_shims" ]; then
+          echo "[sfk] シムを更新しました（${changed_shims}）。この変更をコミットしてください。1 人がコミットすれば、ほかの開発者にも最新の同期処理が届きます。"
+        fi
+        [ "$apply_rc" -eq 0 ] || exit "$apply_rc"
       fi
     fi
     ;;
@@ -411,11 +430,29 @@ FINDINGS_EOF
     check_git_hooks_entry
 
     if [ -f "${KIT_DIR}/scripts/upgrade-templates.mjs" ] && command -v node >/dev/null 2>&1; then
-      pending=$(SFK_PROJECT_ROOT="$PROJECT_ROOT" SFK_KIT_DIR="$KIT_DIR" node "${KIT_DIR}/scripts/upgrade-templates.mjs" --check --brief 2>/dev/null || true)
-      if [ -n "$pending" ]; then
-        echo "  [WARN] 未反映のシム/設定テンプレートがあります（${pending}）→ ./.sfk/sfk update を実行してください"
+      stale_shims=""
+      other_pending=""
+      pending_file=$(mktemp "${TMPDIR:-/tmp}/sfk-pending.XXXXXX" 2>/dev/null) || pending_file=""
+      if [ -n "$pending_file" ]; then
+        SFK_PROJECT_ROOT="$PROJECT_ROOT" SFK_KIT_DIR="$KIT_DIR" node "${KIT_DIR}/scripts/upgrade-templates.mjs" --check --changes-file "$pending_file" >/dev/null 2>&1 || true
+        while IFS= read -r item || [ -n "$item" ]; do
+          [ -n "$item" ] || continue
+          case "$item" in
+            .sfk/sync.sh|.sfk/sfk|.sfk/run-hook.sh) stale_shims="${stale_shims:+${stale_shims}, }${item}" ;;
+            *) other_pending="${other_pending:+${other_pending}, }${item}" ;;
+          esac
+        done < "$pending_file"
+        rm -f "$pending_file"
+      fi
+      if [ -n "$other_pending" ]; then
+        echo "  [WARN] 未反映のシム/設定テンプレートがあります（${other_pending}）→ ./.sfk/sfk update を実行してください"
         warn=$((warn + 1))
-      else
+      fi
+      if [ -n "$stale_shims" ]; then
+        echo "  [WARN] シムが古くなっています（${stale_shims}）→ ./.sfk/sfk update を実行し、変わったシムをコミットしてください（1 人がコミットすれば全員に届きます）"
+        warn=$((warn + 1))
+      fi
+      if [ -n "$pending_file" ] && [ -z "$other_pending" ] && [ -z "$stale_shims" ]; then
         echo "  [OK]   シム/設定テンプレートは最新です"
         ok=$((ok + 1))
       fi

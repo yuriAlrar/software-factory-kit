@@ -50,6 +50,8 @@ curl -fsSL https://raw.githubusercontent.com/yuriAlrar/software-factory-kit/main
 ./.sfk/sfk doctor   # 健全性確認
 ```
 
+**シムは入口で、処理の本体はキット側（`.sfk/kit/`）にあります。** コミットされた `.sfk/sync.sh`・`.sfk/sfk` は、キットの同期の本体・CLI に処理を任せる小さなシムなので、キットが自動同期で新しくなれば、シムを書き換えたりコミットしたりしなくても最新の同期処理が動きます。シムを直すのは、任せる手順を変えるときだけです。シムが古いと `./.sfk/sfk doctor` が `[WARN]` を出し、`./.sfk/sfk update` が書き換えたシムのコミットを案内します（1 人がコミットすれば全員に届きます）。**#94 より前のシムの導入先は、一度 `./.sfk/sfk update` を実行して、新しいシムをコミットしてください。**
+
 ## sfk 管理ファイルの保護（AI の書き込み禁止）
 
 `.sfk/kit/`・`.sfk/{sync.sh,run-hook.sh,sfk}`・`.githooks/`・`.agents/`・`orca.yaml`・`.claude/settings.json`・`.claude/agents/` などの sfk 管理ファイルは、**AI エージェントからの書き込みを禁止し、読み取りは許可**します（**`.sfk/config.json` は PJ 固有設定の更新用に例外として書き込み許可**）。Claude Code では `PreToolUse` フック・`permissions.deny`・`sandbox.filesystem.denyWrite` の 3 層、AGY では `PreToolUse` フック（ファイル編集＋シェルコマンド改ざん検知）および任意のグローバル権限スニペット（`templates/agents/permissions-snippet.json`）で止めます。対象の調整は `.sfk/config.json` の `policy.protectedPaths`（既定に追加）/ `policy.protectedPathsAllow`（例外）で行い、実効の保護対象は `./.sfk/sfk status` で確認できます。詳細は [アーキテクチャ設計 §4](docs/architecture.md) を参照してください。

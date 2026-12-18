@@ -228,16 +228,40 @@ export function planAndApply({ projectRoot = resolveProjectRoot(), kitDir = KIT_
   /** @type {{ file: string, action: string }[]} */
   const changes = []
 
-  const writeFileEnsured = (rel, content, mode) => {
+  const writeFileEnsured = (rel, content, mode, { atomic = false } = {}) => {
     const dst = path.join(projectRoot, rel)
     fs.mkdirSync(path.dirname(dst), { recursive: true })
-    fs.writeFileSync(dst, content)
-    if (mode !== undefined) fs.chmodSync(dst, mode)
+    if (!atomic) {
+      // 設定ファイル等は従来どおりその場へ書く（シンボリックリンク・ハードリンク・所有者を壊さない）
+      fs.writeFileSync(dst, content)
+      if (mode !== undefined) fs.chmodSync(dst, mode)
+      return
+    }
+    // シムは、動いているシム自身を書き換えても読み途中で壊れないよう、一時ファイルに書いて rename で置き換える。
+    // 書き込み先がシンボリックリンクなら、実体のパスの隣に一時ファイルを置く
+    let target = dst
+    try {
+      target = fs.realpathSync(dst)
+    }
+    catch {
+      // 実体が無い（まだ無いファイル、または壊れたシンボリックリンク）。解決できる先が無いので、
+      // dst を通常ファイルとして置き直す（壊れたリンクは通常ファイルに置き換わる）
+    }
+    const tmp = `${target}.tmp.${process.pid}`
+    try {
+      fs.writeFileSync(tmp, content)
+      if (mode !== undefined) fs.chmodSync(tmp, mode)
+      fs.renameSync(tmp, target)
+    }
+    catch (e) {
+      fs.rmSync(tmp, { force: true })
+      throw e
+    }
   }
 
-  // 1. 極小スタブシム（常に最新を同期）
+  // 1. 極小スタブシム（ひな形 templates/sfk/ と比べる。同期の本体 sync/sync.sh の変更ではシムの差分は出ない）
   const shims = [
-    { src: path.join(kitDir, 'sync/sync.sh'), rel: '.sfk/sync.sh', mode: 0o755 },
+    { src: path.join(tplDir, 'sfk/sync.sh'), rel: '.sfk/sync.sh', mode: 0o755 },
     { src: path.join(tplDir, 'sfk/run-hook.sh'), rel: '.sfk/run-hook.sh', mode: 0o755 },
     { src: path.join(tplDir, 'sfk/sfk'), rel: '.sfk/sfk', mode: 0o755 },
   ]
@@ -248,7 +272,7 @@ export function planAndApply({ projectRoot = resolveProjectRoot(), kitDir = KIT_
     const current = fs.existsSync(dst) ? fs.readFileSync(dst, 'utf8') : null
     if (current !== desired) {
       changes.push({ file: shim.rel, action: current === null ? 'create' : 'update' })
-      if (apply) writeFileEnsured(shim.rel, desired, shim.mode)
+      if (apply) writeFileEnsured(shim.rel, desired, shim.mode, { atomic: true })
     }
   }
 
@@ -332,6 +356,17 @@ function main(argv) {
   const isBrief = argv.includes('--brief')
   const projectRoot = resolveProjectRoot()
   const changes = planAndApply({ projectRoot, kitDir: KIT_DIR, apply: isApply })
+
+  // 機械向け: 変更（--check では未反映）のファイルの一覧（1 行 1 つ）を --changes-file <パス> に書く
+  const cfIdx = argv.indexOf('--changes-file')
+  if (cfIdx >= 0 && argv[cfIdx + 1]) {
+    try {
+      fs.writeFileSync(argv[cfIdx + 1], changes.map(c => `${c.file}\n`).join(''))
+    }
+    catch (e) {
+      console.error(`[sfk] 警告: --changes-file に書けませんでした（${e.code ?? e.message}）`)
+    }
+  }
 
   if (isApply) {
     if (changes.length === 0) {
