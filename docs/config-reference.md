@@ -92,7 +92,7 @@
   {
     "name": "game-export surface check",
     "command": "node scripts/policy/surface.mjs --check",
-    "whenPaths": ["kabel-games/", "docs/specs/game-export/surface.json"]
+    "whenPaths": ["games/", "docs/specs/game-export/surface.json"]
   }
 ]
 ```
