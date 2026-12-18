@@ -65,6 +65,7 @@ curl -fsSL https://raw.githubusercontent.com/yuriAlrar/software-factory-kit/main
 ./.sfk/sfk spec-changes        # 保守する仕様書の変更点一覧を出力
 ./.sfk/sfk spec-next <名前>    # 保守する仕様書の次要件番号を採番
 ./.sfk/sfk wiki pull|path|push # 各 PJ の GitHub Wiki（Review-knowledge）操作
+./.sfk/sfk wiki item <ID>...   # Wiki 写しの観点ページから `### <ID>` の項目だけを抜き出す
 ```
 
 ## ナレッジとフィードバックの循環

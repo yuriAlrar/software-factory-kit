@@ -64,4 +64,5 @@ PJ 固有の重い検証（例: TypeScript / Vue SFC AST 解析など）が必�
 ## 6. ナレッジとセルフフィードバックの循環
 
 - **各 PJ のレビュー観点**: 各 PJ リポジトリの GitHub Wiki（`Review-knowledge`）に `.sfk/sfk wiki` 経由で蓄積します。定期的に汎用的な観点を吸い出し、`sfk` の `harness/agents/code-reviewer.md` やルールへ還元します。
+  - 読むときは二段読みにします: 索引（`Review-knowledge.md`、`wiki push` が全項目の見出し文から自動生成）と `Review-knowledge-guide` を読み、今回の変更に関係する ID の項目だけを `.sfk/sfk wiki item <ID>...` で抜き出して読みます（`### <ID>` の行から次の `#`〜`###` の見出しの手前まで）。20KB 未満の観点ページは全文読みでよく、変更履歴（`Review-knowledge-history`）はナレッジを更新・統合・廃止するときだけ読みます。
 - **ハーネス・エージェント・フックのセルフフィードバック**: スキル `harness-issues` が既定で `yuriAlrar/software-factory-kit` の GitHub Issue に登録・追記します（公開リポのため PJ の機密情報は抽象化）。
