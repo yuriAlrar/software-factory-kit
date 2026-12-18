@@ -114,4 +114,4 @@ git diff            # 差分を確認してコミット
    - 非破壊マージにより、旧フック定義が `.claude/settings.json` や `.agents/hooks.json` に残る場合があります（`./.sfk/sfk doctor` が `sfk` 以外の併存フックを `[WARN]` で一覧表示します）。
    - `sfk` の `.sfk/run-hook.sh` と役割が重複する旧フックエントリおよび不要になった旧スクリプト（`.claude/hooks/*`・`.agents/hooks/*` 等）を手動で削除してください（PJ 固有の独自フックはそのまま残して問題ありません）。
 4. **`core.hooksPath` を設定する既存スクリプトの確認**
-   - sfk の Git フックは共通フック置き場（`.git/hooks/`）の中継から動きます。`package.json` の `prepare` やセットアップスクリプトに `git config core.hooksPath .githooks`（や `.husky` 等）のような設定が残っていると、`core.hooksPath` が設定された時点で中継が使われなくなり、コミットの決まりが動きません（`./.sfk/sfk doctor` が `[WARN]`、エージェントのコミットも止まります）。`core.hooksPath` を設定するスクリプトは消してください。
+   - sfk の Git フックは共通フック置き場（`.git/hooks/`）の中継から動きます。`package.json` の `prepare` やセットアップスクリプトに `git config core.hooksPath .githooks`（や `.husky` 等）のような設定が残っていると、`core.hooksPath` が設定された時点で中継が使われなくなり、コミットの決まりが動きません（`./.sfk/sfk doctor` が `[WARN]`）。なお、エージェントのコミットは `./.sfk/sfk commit -F <ファイル>` がフックの置き場を `.sfk/.githooks` に固定して流すため、`core.hooksPath` があっても止まりません（人が打つ `git commit` は上のとおり決まりが動きません）。`core.hooksPath` を設定するスクリプトは消してください。

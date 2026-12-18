@@ -27,7 +27,7 @@
 - `harness/agents/`: 5 担当サブエージェント定義（`spec-writer`, `implementer`, `unit-tester`, `code-reviewer`, `review-requester`）
 - `harness/skills/`: 共通スキル（`harness-issues`）
 - `harness/hooks/`: 統一ディスパッチャ（`dispatch.sh`）・共通ロジック（`lib/`）・アダプタ（`claude/`, `agy/`, `git/`）
-- `scripts/`: ポリシー判定（`policy/`）・設定読込（`config.mjs`）・テンプレート自動マージ（`upgrade-templates.mjs`）・PR ベース判定（`pr-base.mjs`）・Wiki 同期（`review-knowledge.mjs`）・依存ディレクトリ診断（`doctor-deps.mjs`）
+- `scripts/`: ポリシー判定（`policy/`）・設定読込（`config.mjs`）・テンプレート自動マージ（`upgrade-templates.mjs`）・PR ベース判定（`pr-base.mjs`）・Wiki 同期（`review-knowledge.mjs`）・依存ディレクトリ診断（`doctor-deps.mjs`）・エージェント用コミット `sfk commit` の本体（`sfk-commit.sh`）
 - `sync/`: 2 段階同期（`sync.sh`）・配置（`deploy.sh`）・初期化（`init.sh`）・フックランナー本体（`run-hook.sh`）
 - `templates/`: 導入先 PJ 向けテンプレートとプリセット（`nuxt` / `python` / `monorepo`）
 - `tools/`: 将来のソフトウェアファクトリー用ツール拡張領域

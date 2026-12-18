@@ -16,7 +16,7 @@ hook_cwd=$(printf '%s' "$input" | jq -r '.cwd // ""' 2>/dev/null || true)
 SFK_PROJECT_ROOT=$(sfk_resolve_hook_root "$hook_cwd")
 export SFK_PROJECT_ROOT
 
-command=$(printf '%s' "$input" | jq -r '.tool_input.command // ""' 2>/dev/null || true)
+command=$(printf '%s' "$input" | jq -r '(.tool_input.command // "") | if type == "string" then . else "" end' 2>/dev/null || true)
 [ -z "$command" ] && exit 0
 
 deny() {

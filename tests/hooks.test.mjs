@@ -71,7 +71,7 @@ describe('Claude Code フック契約', () => {
     assert.match(json.hookSpecificOutput.additionalContext, /issue のブランチではない/)
   })
 
-  it('#57 R8: pre-bash が --no-verify と、git が使うフックに sfk のものが無い状態を deny し、中継があれば正常コミットを allow する', () => {
+  it('#57 R8 / #62 R1: pre-bash が git commit を引数・フックの有無を問わず deny し、決まった形の .sfk/sfk commit -F は allow する', () => {
     const repo = makeTempRepo('feature/issue10', { relay: true })
     const denyOut = runDispatch('claude', 'pre-bash', {
       tool_input: { command: 'git commit --no-verify -m "skip"' },
@@ -79,8 +79,15 @@ describe('Claude Code フック契約', () => {
     const denyJson = JSON.parse(denyOut)
     assert.equal(denyJson.hookSpecificOutput.permissionDecision, 'deny')
 
-    const allowOut = runDispatch('claude', 'pre-bash', {
+    // 中継があっても、通常の引数の git commit は止める（コミットは .sfk/sfk commit -F に一本化）
+    const normalJson = JSON.parse(runDispatch('claude', 'pre-bash', {
       tool_input: { command: 'git commit -m "通常のコミット"' },
+    }, { cwd: repo }))
+    assert.equal(normalJson.hookSpecificOutput.permissionDecision, 'deny')
+    assert.ok(normalJson.hookSpecificOutput.permissionDecisionReason.includes('.sfk/sfk commit -F'))
+
+    const allowOut = runDispatch('claude', 'pre-bash', {
+      tool_input: { command: '.sfk/sfk commit -F /tmp/git/msg.txt' },
     }, { cwd: repo })
     assert.equal(allowOut.trim(), '')
 

@@ -28,7 +28,7 @@ deny() {
   exit 0
 }
 
-command=$(printf '%s' "$input" | jq -r '.toolCall.args.CommandLine // ""' 2>/dev/null || true)
+command=$(printf '%s' "$input" | jq -r '(.toolCall.args.CommandLine // "") | if type == "string" then . else "" end' 2>/dev/null || true)
 [ -z "$command" ] && pass
 
 if ! reason=$(bash "$LIB_DIR/guard-sfk-command.sh" "$command"); then
