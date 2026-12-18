@@ -2,17 +2,26 @@
 /**
  * PR の決まりの確かめ。CI の policy ジョブから呼ぶ。
  *
- *   node scripts/policy/check-pr.mjs --base-ref <取り込む先> --head-ref <PR のブランチ> --base <sha> --head <sha> [--body-file <PR の本文>]
+ *   node scripts/policy/check-pr.mjs --base-ref <取り込む先> --head-ref <PR のブランチ> --base <sha> --head <sha> [--body-file <PR の本文>] [--default-branch <リポジトリのデフォルトブランチ>]
+ *
+ * --default-branch が無いときは git symbolic-ref refs/remotes/origin/HEAD から決める。決まらなければ、Closes の確かめはしない。
  */
 import fs from 'node:fs'
 import { git, lines, loadPolicy, lookupIssue, repoRoot, runCustomChecks } from './git.mjs'
-import { VERSION_LINE_WARNING, hasVersionLine, issueNumberOf, judgeCochange, judgeIssueLookup, judgeRetiredFiles, judgeSpecFiles, mentionsIssue, readTrailers, specsDirOf } from './lib.mjs'
+import { VERSION_LINE_WARNING, hasVersionLine, issueNumberOf, judgeClosingKeyword, judgeCochange, judgeIssueLookup, judgeRetiredFiles, judgeSpecFiles, mentionsIssue, readTrailers, specsDirOf } from './lib.mjs'
 import { buildSpecChanges, collectSpecChanges, existsAt, judgePrSpecSection, judgeRequirementCollisions, judgeSpecIndexTexts } from './specs.mjs'
 
 function readArgs(argv) {
   const args = {}
   for (let index = 0; index < argv.length; index += 2) args[argv[index].replace(/^--/, '')] = argv[index + 1]
   return args
+}
+
+/** リポジトリのデフォルトブランチ。引数が無ければ origin/HEAD から読む。決まらなければ null */
+function defaultBranchOf(explicit, root) {
+  if (explicit) return explicit
+  const ref = git(['symbolic-ref', '--short', '-q', 'refs/remotes/origin/HEAD'], root)?.trim() ?? ''
+  return ref.startsWith('origin/') ? ref.slice('origin/'.length) || null : null
 }
 
 /** GitHub Actions の注釈（改行は %0A にする） */
@@ -50,6 +59,8 @@ function main(argv) {
     if (judged.kind === 'violation') violations.push(judged.message)
     if (judged.kind === 'warning') warnings.push(judged.message)
     if (!mentionsIssue(body, issue)) violations.push(`PR の本文が issue #${issue} を指していません。本文に「issue: #${issue}」の行を書く。`)
+    const closing = judgeClosingKeyword({ body, issue, baseRef: args['base-ref'] ?? null, defaultBranch: defaultBranchOf(args['default-branch'], root) })
+    if (closing !== null) warnings.push(closing)
   }
 
   if (!hasVersionLine(body)) warnings.push(VERSION_LINE_WARNING)
@@ -86,7 +97,8 @@ function main(argv) {
     const summary = violations.length === 0
       ? `## 決まりの確かめ\n\n通りました（コミット ${commits.length} 件）。\n`
       : `## 決まりの確かめ\n\n${violations.map(violation => `- ${violation.replace(/\n/g, '\n  ')}`).join('\n')}\n`
-    fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${summary}\n${specChanges === '' ? '## 仕様の変更点\n\n保守する仕様書の変更はありません。\n' : specChanges}`)
+    const notes = warnings.length === 0 ? '' : `\n### 警告\n\n${warnings.map(warning => `- ${warning.replace(/\n/g, '\n  ')}`).join('\n')}\n`
+    fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${summary}${notes}\n${specChanges === '' ? '## 仕様の変更点\n\n保守する仕様書の変更はありません。\n' : specChanges}`)
   }
   if (violations.length === 0) {
     console.log(`決まりの確かめ: 通りました（コミット ${commits.length} 件）。`)
