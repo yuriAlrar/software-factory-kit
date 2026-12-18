@@ -1,0 +1,48 @@
+name: ハーネスの改善・不具合
+description: 導入先で見つけた担当エージェント・ハーネス・フック・同期・sfk CLI の改善点や不具合を積む（スキル harness-issues と同じ形）
+title: "ハーネス: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **このリポジトリは公開されています。** 導入先プロジェクトを特定できる情報は書かないでください。
+        - 書かない: プロジェクト名・リポジトリ名・URL、導入先の issue / PR の番号、ファイルパス・画面名・業務用語・顧客名、個人名・メールアドレス・秘密の値・長いログ
+        - 発生元は「導入先PJ」と書き、構成は sfk の設定（例: `git.defaultBaseBranch` が `staging`）や一般的な技術の言葉（例: Nuxt のモノレポ）で書いてください
+        - 似た issue があれば、新しく立てずにその issue へ発生の記録をコメントしてください
+  - type: textarea
+    id: purpose
+    attributes:
+      label: 目的
+      description: 何が起きて、何が困るか。事実で
+    validations:
+      required: true
+  - type: textarea
+    id: requirements
+    attributes:
+      label: 要件
+      description: 直し方の案。決まり・手順・フック・スクリプトのどこを、どう変えるか（R1, R2…）
+      value: |
+        - R1:
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: 受け入れ条件
+      description: 同じことが起きないと言える条件
+    validations:
+      required: true
+  - type: textarea
+    id: out-of-scope
+    attributes:
+      label: 対象外
+  - type: textarea
+    id: occurrences
+    attributes:
+      label: 発生の記録
+      description: 日付と、何が起きたかを 1 行で。発生元は「導入先PJ」（sfk 本体の開発中なら「sfk」）
+      value: |
+        - YYYY-MM-DD（導入先PJ）:
+    validations:
+      required: true

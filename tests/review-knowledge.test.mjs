@@ -5,7 +5,7 @@ import { buildSidebar, buildToc, buildTopPage, parseItems, repoSlugOf, resolveUn
 describe('review-knowledge.mjs', () => {
   it('HTTPS / SSH リモート URL からプロジェクトごとの安全なスラッグを生成する', () => {
     assert.equal(repoSlugOf('https://github.com/org/my-app.git', 'fallback'), 'org-my-app')
-    assert.equal(repoSlugOf('git@github.com:org/Verdana-api.git', 'fallback'), 'org-Verdana-api')
+    assert.equal(repoSlugOf('git@github.com:org/My-App.git', 'fallback'), 'org-My-App')
     assert.equal(repoSlugOf(null, 'local-repo'), 'local-repo')
   })
 
