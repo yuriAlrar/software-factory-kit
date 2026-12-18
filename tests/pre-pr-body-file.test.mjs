@@ -1,0 +1,151 @@
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { after, describe, it } from 'node:test'
+
+// #63: gh pr create の --body-file / -F のパスにある $VAR / ${VAR} / ~ を展開して本文を読み、
+// 読めないときは「本文のファイルを読めない」と理由を出して止める（フックの結合テスト）
+
+const KIT_ROOT = path.resolve(import.meta.dirname, '..')
+const DISPATCH = path.join(KIT_ROOT, 'harness/hooks/dispatch.sh')
+
+const tempDirs = []
+after(() => {
+  for (const d of tempDirs) fs.rmSync(d, { recursive: true, force: true })
+})
+
+function tempDir(prefix) {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)))
+  tempDirs.push(dir)
+  return dir
+}
+
+function cleanEnv(extra = {}) {
+  const env = {}
+  for (const [k, v] of Object.entries(process.env)) {
+    if (!/^(GIT_|SFK_|CLAUDE_|CLAUDECODE$)/.test(k)) env[k] = v
+  }
+  return { ...env, SFK_KIT_DIR: KIT_ROOT, ...extra }
+}
+
+function makeRepo(branch) {
+  const dir = tempDir('sfk-prepr-repo-')
+  const env = cleanEnv()
+  for (const args of [
+    ['init', '-b', branch],
+    ['config', 'user.email', 'test@example.com'],
+    ['config', 'user.name', 'Test'],
+    ['config', 'core.hooksPath', '.githooks'],
+  ]) execFileSync('git', args, { cwd: dir, env, stdio: 'pipe' })
+  return dir
+}
+
+// 本文のファイルを置く場所（フックの環境の TMPDIR と HOME にする）
+const repo = makeRepo('feature/issue63')
+const tmp = tempDir('sfk-prepr-tmp-')
+const home = tempDir('sfk-prepr-home-')
+fs.writeFileSync(path.join(tmp, 'pr-body.md'), '## 概要\n\nissue: #63\n')
+fs.writeFileSync(path.join(tmp, 'wrong-body.md'), '## 概要\n\nissue: #64\n')
+fs.writeFileSync(path.join(home, 'pr-body.md'), 'issue: #63\n')
+const hookEnv = { TMPDIR: tmp, HOME: home, SFK_TEST_BODY_DIR: tmp }
+
+function claude(command) {
+  const out = execFileSync('bash', [DISPATCH, 'claude', 'pre-bash'], {
+    cwd: repo,
+    env: cleanEnv({ SFK_PROJECT_ROOT: repo, CLAUDE_PROJECT_DIR: repo, ...hookEnv }),
+    input: JSON.stringify({ tool_input: { command } }),
+    encoding: 'utf8',
+  })
+  if (out.trim() === '') return { decision: 'allow', reason: '' }
+  const h = JSON.parse(out).hookSpecificOutput
+  return { decision: h.permissionDecision, reason: h.permissionDecisionReason || '' }
+}
+
+function agy(command) {
+  const out = execFileSync('bash', [DISPATCH, 'agy', 'pre-command'], {
+    cwd: repo,
+    env: cleanEnv({ SFK_PROJECT_ROOT: repo, ...hookEnv }),
+    input: JSON.stringify({ cwd: repo, toolCall: { args: { CommandLine: command } } }),
+    encoding: 'utf8',
+  })
+  // AGY は厳密な protojson のみ
+  const json = JSON.parse(out)
+  return { decision: json.decision, reason: json.reason || '' }
+}
+
+const PR = 'gh pr create --title "t"'
+
+describe('#63 R1: --body-file のパスの $VAR / ${VAR} / ~ を展開して本文を読む', () => {
+  const allowCases = [
+    `${PR} --body-file "$TMPDIR/pr-body.md"`,
+    `${PR} --body-file "\${TMPDIR}/pr-body.md"`,
+    `${PR} --body-file $TMPDIR/pr-body.md`,
+    `${PR} --body-file=$TMPDIR/pr-body.md`,
+    `${PR} -F "$TMPDIR/pr-body.md"`,
+    `${PR} --body-file "$SFK_TEST_BODY_DIR/pr-body.md"`,
+    `${PR} --body-file ~/pr-body.md`,
+    `${PR} --body-file "${tmp}/pr-body.md"`,
+  ]
+
+  it('#63 R1: 展開した先の本文に issue: #N があれば、Claude Code の pre-bash が通す', () => {
+    for (const c of allowCases) assert.deepEqual(claude(c), { decision: 'allow', reason: '' }, c)
+  })
+
+  it('#63 R1: 展開した先の本文に issue: #N があれば、AGY の pre-command が通す', () => {
+    for (const c of allowCases) assert.equal(agy(c).decision, 'allow', c)
+  })
+
+  it('#63 R1: 展開した先の本文が別の issue を指していれば、「issue を指していない」で止める', () => {
+    const c = `${PR} --body-file "$TMPDIR/wrong-body.md"`
+    const res = claude(c)
+    assert.equal(res.decision, 'deny')
+    assert.match(res.reason, /issue #63 を指していません/)
+    assert.doesNotMatch(res.reason, /読めません/)
+  })
+
+  it('#63 R1: パスを eval しない（$( ) は実行されず、そのパスは読めないとして止める）', () => {
+    const marker = path.join(tmp, 'evaluated')
+    const c = `${PR} --body-file "$(touch ${marker})/pr-body.md"`
+    const res = claude(c)
+    assert.equal(fs.existsSync(marker), false)
+    assert.equal(res.decision, 'deny')
+    assert.match(res.reason, /読めません/)
+  })
+})
+
+describe('#63 R2: --body-file のファイルを開けないときは「読めない」の理由で止める', () => {
+  const missing = [
+    `${PR} --body-file "$TMPDIR/no-such-body.md"`,
+    `${PR} --body-file /nonexistent-sfk-dir/pr-body.md`,
+    `${PR} -F "$SFK_TEST_UNSET_VAR_63/pr-body.md"`,
+  ]
+
+  it('#63 R2: 存在しないパスは、ファイルのパスを示して「読めません」と止め、「issue を指していない」とは言わない', () => {
+    for (const c of missing) {
+      const res = claude(c)
+      assert.equal(res.decision, 'deny', c)
+      assert.match(res.reason, /本文のファイル .* を読めません/, c)
+      assert.doesNotMatch(res.reason, /issue #63 を指していません/, c)
+    }
+    // 展開後のパスも示す
+    assert.match(claude(missing[0]).reason, new RegExp(`${tmp.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/no-such-body\\.md`))
+  })
+
+  it('#63 R2: --body-file - （標準入力）や、gh pr create より前の別コマンドの -F は「読めない」にしない', () => {
+    const cases = [
+      `${PR} --body-file - <<'EOF'\nissue: #63\nEOF`,
+      `grep -F x /nonexistent-sfk-file; ${PR} --body "issue: #63"`,
+    ]
+    for (const c of cases) assert.equal(claude(c).decision, 'allow', c)
+  })
+
+  it('#63 R2: AGY の pre-command も、protojson の deny で「読めません」を返す', () => {
+    for (const c of missing) {
+      const res = agy(c)
+      assert.equal(res.decision, 'deny', c)
+      assert.match(res.reason, /本文のファイル .* を読めません/, c)
+    }
+  })
+})

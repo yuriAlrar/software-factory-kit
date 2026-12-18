@@ -27,17 +27,75 @@ fi
 issue=$(sfk_extract_issue_number "$branch")
 [ -z "$issue" ] && exit 0
 
+# 引数 $1: パスの文字列。$NAME / ${NAME} をフックの環境の値で置き換えて stdout に出す（eval は使わない）。
+# 未設定の変数は空になる（シェルと同じ）。$( ) などほかの展開は行わない。
+sfk_expand_path_vars() {
+  local s="${1:-}" out='' name
+  local re_brace='^\$\{([A-Za-z_][A-Za-z0-9_]*)\}(.*)$'
+  local re_plain='^\$([A-Za-z_][A-Za-z0-9_]*)(.*)$'
+  while [ -n "$s" ]; do
+    if [ "${s:0:1}" = '$' ]; then
+      if [[ $s =~ $re_brace ]] || [[ $s =~ $re_plain ]]; then
+        name=${BASH_REMATCH[1]}
+        out="${out}${!name-}"
+        s=${BASH_REMATCH[2]}
+        continue
+      fi
+    fi
+    out="${out}${s:0:1}"
+    s=${s:1}
+  done
+  printf '%s' "$out"
+}
+
 # 本文は、コマンドの中（--body やヒアドキュメント）か、--body-file / -F のファイルにある
 text="$command"
-body_file=$(printf '%s' "$command" | sed -nE 's/.*(--body-file|-F)[[:space:]=]+("([^"]+)"|'"'"'([^'"'"']+)'"'"'|([^[:space:]]+)).*/\3\4\5/p' | head -1)
-if [ -n "$body_file" ]; then
-  if [ -f "$body_file" ]; then
-    text="$text
-$(cat "$body_file")"
-  elif [ -f "${orig_cwd}/${body_file}" ]; then
-    text="$text
-$(cat "${orig_cwd}/${body_file}")"
+# --body-file / -F は、gh pr create より後ろの最初のものを見る（前の別コマンドの -F や本文中の語を拾わない）
+re_create='(^|[^[:alnum:]_-])gh[[:space:]]+pr[[:space:]]+create(.*)$'
+re_body_file='(^|[[:space:]])(--body-file|-F)([[:space:]]+|=)("([^"]*)"|'"'"'([^'"'"']*)'"'"'|([^[:space:];|&<>()]+))'
+body_file_raw=''
+body_file=''
+if [[ $command =~ $re_create ]]; then
+  create_args=${BASH_REMATCH[2]}
+  if [[ $create_args =~ $re_body_file ]]; then
+    if [ -n "${BASH_REMATCH[5]}" ]; then
+      # "..." の中: 変数は展開し、~ は展開しない（シェルと同じ）
+      body_file_raw="\"${BASH_REMATCH[5]}\""
+      body_file=$(sfk_expand_path_vars "${BASH_REMATCH[5]}")
+    elif [ -n "${BASH_REMATCH[6]}" ]; then
+      # '...' の中: 何も展開しない（シェルと同じ）
+      body_file_raw="'${BASH_REMATCH[6]}'"
+      body_file=${BASH_REMATCH[6]}
+    else
+      # 引用符なし: 先頭の ~ / ~/ と変数を展開する
+      body_file_raw=${BASH_REMATCH[7]}
+      body_file=$body_file_raw
+      case "$body_file" in
+        "~") body_file="${HOME:-}" ;;
+        "~/"*) body_file="${HOME:-}/${body_file#\~/}" ;;
+      esac
+      body_file=$(sfk_expand_path_vars "$body_file")
+    fi
   fi
+fi
+
+# 「-」は標準入力（ヒアドキュメントなど）なので、本文はコマンドの中にある
+if [ -n "$body_file_raw" ] && [ "$body_file" != "-" ]; then
+  body_path=''
+  if [ -n "$body_file" ] && [ -f "$body_file" ] && [ -r "$body_file" ]; then
+    body_path="$body_file"
+  elif [ -n "$body_file" ] && [ "${body_file#/}" = "$body_file" ] \
+    && [ -f "${orig_cwd}/${body_file}" ] && [ -r "${orig_cwd}/${body_file}" ]; then
+    body_path="${orig_cwd}/${body_file}"
+  fi
+  if [ -z "$body_path" ]; then
+    shown="$body_file_raw"
+    [ "$body_file" != "$body_file_raw" ] && shown="${body_file_raw}（展開後: ${body_file}）"
+    printf '%s' "PR の本文のファイル ${shown} を読めません。--body-file のパスにファイルがあるか確かめてから作り直す。"
+    exit 1
+  fi
+  text="$text
+$(cat "$body_path")"
 fi
 
 if ! printf '%s' "$text" | grep -Eq "(^|[^0-9A-Za-z_&])#${issue}([^0-9]|$)"; then
