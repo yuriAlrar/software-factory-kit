@@ -46,9 +46,9 @@ function makeRepo(branch) {
 const repo = makeRepo('feature/issue63')
 const tmp = tempDir('sfk-prepr-tmp-')
 const home = tempDir('sfk-prepr-home-')
-fs.writeFileSync(path.join(tmp, 'pr-body.md'), '## 概要\n\nissue: #63\n')
-fs.writeFileSync(path.join(tmp, 'wrong-body.md'), '## 概要\n\nissue: #64\n')
-fs.writeFileSync(path.join(home, 'pr-body.md'), 'issue: #63\n')
+fs.writeFileSync(path.join(tmp, 'pr-body.md'), '## 概要\n\nissue: #63\nsfk: v0.2.0（0123456789ab）\n')
+fs.writeFileSync(path.join(tmp, 'wrong-body.md'), '## 概要\n\nissue: #64\nsfk: v0.2.0（0123456789ab）\n')
+fs.writeFileSync(path.join(home, 'pr-body.md'), 'issue: #63\nsfk: v0.2.0（0123456789ab）\n')
 const hookEnv = { TMPDIR: tmp, HOME: home, SFK_TEST_BODY_DIR: tmp }
 
 function claude(command) {
@@ -117,10 +117,10 @@ describe('#63 R1: --body-file のパスの $VAR / ${VAR} / ~ を展開して本�
 
   it('#63 R1: 引用符の中の本文にある --body-file・-F の語は、オプションとして読まない', () => {
     const cases = [
-      `${PR} --body "issue: #63 --body-file の扱いを直す"`,
-      `${PR} --body 'issue: #63 -F x と --body-file=y'`,
-      `${PR} --body "$(cat <<'EOF'\nissue: #63\ngrep -F でも拾う\n--body-file も書ける\nEOF\n)"`,
-      `${PR} -t "-F は使わない" --body "issue: #63"`,
+      `${PR} --body "issue: #63 --body-file の扱いを直す\nsfk: v0.2.0（0123456789ab）"`,
+      `${PR} --body 'issue: #63 -F x と --body-file=y\nsfk: v0.2.0（0123456789ab）'`,
+      `${PR} --body "$(cat <<'EOF'\nissue: #63\nsfk: v0.2.0（0123456789ab）\ngrep -F でも拾う\n--body-file も書ける\nEOF\n)"`,
+      `${PR} -t "-F は使わない" --body "issue: #63\nsfk: v0.2.0（0123456789ab）"`,
     ]
     for (const c of cases) assert.deepEqual(claude(c), { decision: 'allow', reason: '' }, c)
   })
@@ -171,8 +171,8 @@ describe('#63 R2: --body-file のファイルを開けないときは「読め�
 
   it('#63 R2: --body-file - （標準入力）や、gh pr create より前の別コマンドの -F は「読めない」にしない', () => {
     const cases = [
-      `${PR} --body-file - <<'EOF'\nissue: #63\nEOF`,
-      `grep -F x /nonexistent-sfk-file; ${PR} --body "issue: #63"`,
+      `${PR} --body-file - <<'EOF'\nissue: #63\nsfk: v0.2.0（0123456789ab）\nEOF`,
+      `grep -F x /nonexistent-sfk-file; ${PR} --body "issue: #63\nsfk: v0.2.0（0123456789ab）"`,
     ]
     for (const c of cases) assert.equal(claude(c).decision, 'allow', c)
   })
