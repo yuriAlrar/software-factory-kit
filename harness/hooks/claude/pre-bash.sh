@@ -32,7 +32,13 @@ if ! reason=$(bash "$LIB_DIR/guard-git-commit.sh" "$command"); then
   [ -n "$reason" ] && deny "$reason"
 fi
 
-if ! reason=$(bash "$LIB_DIR/pre-pr.sh" "$command"); then
+# PR を作る前の確かめ。止めるときは理由が出る。許可で警告（PR の本文に版の行が無い）だけが出たときは、
+# permissionDecision を付けずに additionalContext で警告を返す（許可の確認の流れは変えない）。
+if reason=$(bash "$LIB_DIR/pre-pr.sh" "$command"); then
+  if [ -n "$reason" ] && [ "$reason" = "$SFK_VERSION_LINE_WARNING" ]; then
+    jq -n --arg ctx "$reason" '{hookSpecificOutput: {hookEventName: "PreToolUse", additionalContext: $ctx}}'
+  fi
+else
   [ -n "$reason" ] && deny "$reason"
 fi
 

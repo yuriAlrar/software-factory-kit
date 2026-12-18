@@ -1,6 +1,9 @@
 #!/bin/bash
 # フック共通ユーティリティ（.sfk/config.json 読み取り・node/nvm 解決・issue 番号抽出）
 
+# PR の本文に版の行が無いときの警告の文言（scripts/policy/lib.mjs の VERSION_LINE_WARNING と同じ。#73）
+SFK_VERSION_LINE_WARNING='PR の本文に sfk の版の行がありません。本文に「sfk: <.sfk/sfk version の出力>」の行を書く。'
+
 sfk_ensure_node() {
   if command -v node >/dev/null 2>&1; then
     return 0

@@ -106,7 +106,7 @@ describe('Claude Code フック契約', () => {
     assert.equal(JSON.parse(denyOut).hookSpecificOutput.permissionDecision, 'deny')
 
     const allowOut = runDispatch('claude', 'pre-bash', {
-      tool_input: { command: 'gh pr create --title "test" --body "issue: #77"' },
+      tool_input: { command: 'gh pr create --title "test" --body "issue: #77\nsfk: unknown"' },
     }, { cwd: repo })
     assert.equal(allowOut.trim(), '')
   })
@@ -355,7 +355,7 @@ describe('worktree セッションでの cwd / --head / cd 解決（#7）', () =
     // CLAUDE_PROJECT_DIR / SFK_PROJECT_ROOT がメインチェックアウト（#135）でも、cwd が worktree（#137）なら #137 が許可される
     const okOut = runDispatch('claude', 'pre-bash', {
       cwd: wtDir,
-      tool_input: { command: 'gh pr create --title "wt pr" --body "issue: #137"' },
+      tool_input: { command: 'gh pr create --title "wt pr" --body "issue: #137\nsfk: unknown"' },
     }, { cwd: mainDir })
     assert.equal(okOut.trim(), '')
 
@@ -363,7 +363,7 @@ describe('worktree セッションでの cwd / --head / cd 解決（#7）', () =
     const subDir = path.join(wtDir, 'src')
     const okSubOut = runDispatch('claude', 'pre-bash', {
       cwd: subDir,
-      tool_input: { command: 'gh pr create --title "wt pr" --body "issue: #137"' },
+      tool_input: { command: 'gh pr create --title "wt pr" --body "issue: #137\nsfk: unknown"' },
     }, { cwd: mainDir })
     assert.equal(okSubOut.trim(), '')
 
@@ -381,7 +381,7 @@ describe('worktree セッションでの cwd / --head / cd 解決（#7）', () =
 
     const okOut = runDispatch('claude', 'pre-bash', {
       cwd: mainDir,
-      tool_input: { command: 'gh pr create --head feature/issue137 --title "t" --body "issue: #137"' },
+      tool_input: { command: 'gh pr create --head feature/issue137 --title "t" --body "issue: #137\nsfk: unknown"' },
     }, { cwd: mainDir })
     assert.equal(okOut.trim(), '')
 
@@ -398,7 +398,7 @@ describe('worktree セッションでの cwd / --head / cd 解決（#7）', () =
 
     const okOut = runDispatch('claude', 'pre-bash', {
       cwd: mainDir,
-      tool_input: { command: `cd "${wtDir}" && gh pr create --title "t" --body "issue: #137"` },
+      tool_input: { command: `cd "${wtDir}" && gh pr create --title "t" --body "issue: #137\nsfk: unknown"` },
     }, { cwd: mainDir })
     assert.equal(okOut.trim(), '')
 
