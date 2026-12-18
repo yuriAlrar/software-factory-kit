@@ -15,7 +15,7 @@
 - `.sfk/config.json` の `git.branchFrom`（既定 `origin/main`）から `feature/issue<N>` を切って作業します。
 - `main`・`staging` 等のリリースブランチには直接コミットしません。設定や資料の小さな直しで issue が要らないときだけ、コミットメッセージに `No-Issue: <理由>` を書きます。
 - 機能の仕様は **作業の issue 本文** に書きます。保守する仕様書（`.sfk/config.json` の `policy.maintainedSpecs`）に触れるときだけ対応する仕様書も直し、PR 本文に `## 仕様の変更点`（`.sfk/sfk spec-changes` の出力）を貼ります。
-- コミットはひとまとまりの作業と最終確認が終わった時点で行います（`--no-verify` 等で `.githooks/` を飛ばさない）。
+- コミットはひとまとまりの作業と最終確認が終わった時点で行います。メッセージをファイルに書き（Write ツールなど）、`.sfk/sfk commit -F <ファイル>` を単独で流します（worktree ではその中で流す）。git の commit を直接打たず、フックを飛ばしません。
 - プッシュと PR は、ユーザーに言われたとき、または手順 7 の条件を満たしたときに `review-requester` に任せて行います。
 
 ## 進め方を選ぶ（シングルエージェントか、オーケストレーションか）

@@ -5,7 +5,7 @@
 このファイルは、プロジェクト横断で共通の開発プロセス（Issue 駆動開発・サブエージェント・オーケストレーション・品質ゲート・振り返り）の正本です。
 
 - **プロジェクト固有の規約**（技術スタック、ディレクトリ設計、コーディング規約、テスト・Lint・型チェックコマンド、ドメイン知識）は、リポジトリルートの **`CLAUDE.md`**、**`GLOSSARY.md`**、**`docs/adr/`**（または `.sfk/config.json` の `project.docsDir`）、**`.sfk/config.json`** を必ず参照してください。
-- 共通の補助コマンドは **`.sfk/sfk`** を使用します（`update` / `status` / `doctor` / `pr-base` / `spec-changes` / `spec-next` / `wiki`）。
+- 共通の補助コマンドは **`.sfk/sfk`** を使用します（`update` / `status` / `doctor` / `commit` / `pr-base` / `spec-changes` / `spec-next` / `wiki`）。
 
 ---
 
@@ -24,6 +24,7 @@
   - 1 コミットに 1 つのまとまりだけを入れ、関係ない変更を混ぜません。
   - メッセージは日本語で、何を変えたかを 1 行目に書きます。本文に issue（`#N`）と、直した保守する仕様書があればそのパスを書きます。
   - テストが失敗しているとき、Lint / 型チェックのエラーが残っているときはコミットしません。
+  - コミットのやり方: メッセージをファイルに書き（Write ツールなど）、`git add` などは別に流したあと、`.sfk/sfk commit -F <ファイル>` を単独で流します。worktree ではその worktree の中で流します（`git -C` は使わない）。git の commit を直接打たず、`-m`・`--amend`・`--no-verify` なども使えません。
 - プッシュと PR は、ユーザーに言われたとき、または作業がレビューにかけられる状態になったとき（下の手順 7）に、`review-requester` に任せて行います。それ以外のプッシュ（作業途中のものなど）は、ユーザーに言われたときだけ行います。
 
 ---
@@ -45,7 +46,7 @@
 判定は `.sfk/kit/scripts/policy/` が `.sfk/config.json` を読んで行い、次の 3 か所から呼びます。止められたら、出た理由に沿って直します。フックを飛ばしません。
 
 - **git フック（`.githooks/`）**: `pre-commit` が設定された全件テスト、`commit-msg` が issue ブランチと open issue、守る場所と保守仕様書の同時変更、表に無い仕様書、更新日・変更履歴と要件番号衝突、および `customCommitChecks` を確かめます。
-- **エージェントフック（`.claude/settings.json` / `.agents/hooks.json` → `.sfk/run-hook.sh`）**: `--no-verify` と `core.hooksPath` の付け替えを止める、表に無い仕様書への Write・Edit を止める、セッションの始まりに `sfk` の同期と issue 本文の注入を行う、`gh pr create` の本文の `#N` と `## 仕様の変更点` を確かめます。
+- **エージェントフック（`.claude/settings.json` / `.agents/hooks.json` → `.sfk/run-hook.sh`）**: `git` と commit を含む語を持つコマンドは、決まった形の `.sfk/sfk commit -F <ファイル>` のほかは止める（コミットはフックを通る `sfk commit` に限る）、表に無い仕様書への Write・Edit を止める、セッションの始まりに `sfk` の同期と issue 本文の注入を行う、`gh pr create` の本文の `#N` と `## 仕様の変更点` を確かめます。
 - **CI の `policy` ジョブ**: PR の全コミットに同じ判定をかけます（最終関門）。
 
 ---
@@ -137,7 +138,7 @@
 
 - **作業中は、直した所に関係するテストだけを流します**: `.sfk/config.json` の `commands.testChanged`、または変更対象に対応するテストファイルを指定して実行します。作業中に毎回全件テストを流しません（担当エージェントも同じ）。
 - **全件の最終テストは、コミットの直前に git フック（`.githooks/pre-commit`）が流します**: 前回パスしたときから `commands.testWatchPaths` に該当する変更がなければスキップします。
-  - エージェントが `git commit` を実行するときは、全件テスト完了を待てるよう十分なタイムアウト（例: 10 分）を確保します。
+  - エージェントが `.sfk/sfk commit` を流すときは、全件テスト完了を待てるよう十分なタイムアウト（例: 10 分）を確保します。
 
 ---
 

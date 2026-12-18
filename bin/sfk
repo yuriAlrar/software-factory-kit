@@ -482,6 +482,11 @@ DEPS_EOF
     ensure_node
     exec node "${KIT_DIR}/scripts/review-knowledge.mjs" "$@"
     ;;
+  commit)
+    # shellcheck source=../scripts/sfk-commit.sh
+    . "${KIT_DIR}/scripts/sfk-commit.sh"
+    sfk_commit_cmd "$@"
+    ;;
   check-commit)
     ensure_node
     exec node "${KIT_DIR}/scripts/policy/check-commit.mjs" "$@"
@@ -504,6 +509,7 @@ sfk（software-factory-kit）補助 CLI
   version              適用中の sfk バージョンを表示
 
 開発ワークフロー:
+  commit -F <ファイル> エージェント用のコミット（フックを必ず通す。メッセージはファイルに書いて渡す）
   pr-base [--why]      積み上げ PR の宛先ブランチを判定
   spec-changes         保守する仕様書の変更一覧（## 仕様の変更点）を出力
   spec-next <名前>     保守する仕様書で次に使う要件番号を採番

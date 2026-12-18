@@ -1,38 +1,74 @@
 #!/bin/bash
-# git commit 実行前の共通ガード。
+# コミットのコマンド実行前の共通ガード（#62）。
 # 引数 $1: 実行しようとしているシェルコマンド文字列
 # 許可: exit 0（出力なし）、拒否: 理由を stdout に出力して exit 1
+#
+# 前処理したコマンドに「git の語」と「commit を含む語」の両方があれば、決まった形の
+# `.sfk/sfk commit -F <ファイル>` のほかは止める。git commit の引数は読み分けない。
+# フックを通すことは `.sfk/sfk commit` の中で確かめる。
 set -u
 
-LIB_DIR=$(cd "$(dirname "$0")" && pwd -P)
-# shellcheck source=common.sh
-. "$LIB_DIR/common.sh"
+export LC_ALL=C
 
 command="${1:-}"
-printf '%s' "$command" | grep -Eq '(^|[^[:alnum:]_-])git([[:space:]]+-[^[:space:]]+([[:space:]]+[^-][^[:space:]]*)?)*[[:space:]]+commit([[:space:]]|$)' || exit 0
 
-target_root=$(sfk_resolve_command_dir "$command" "${SFK_HOOK_CWD:-${SFK_PROJECT_ROOT:-.}}")
-cd "$target_root" || exit 0
-export SFK_PROJECT_ROOT="$target_root"
+# 照合の前処理: 行の継続（バックスラッシュ + 改行）を除き、残りのバックスラッシュ・'・" を除く
+pre="${command//\\$'\n'/}"
+pre="${pre//\\/}"
+pre="${pre//\'/}"
+pre="${pre//\"/}"
 
-# メッセージの中の語に当たらないよう、git commit のある最初の行の、引用とヒアドキュメントを除いた commit より後ろのオプションだけを見る
-line=$(printf '%s\n' "$command" | grep -E 'git.*[[:space:]]commit([[:space:]]|$)' | head -1 | sed -E "s/'[^']*'//g; s/\"[^\"]*\"//g; s/<<.*//")
-options=$(printf '%s' "$line" | sed -nE 's/.*[[:space:]]commit([[:space:]]|$)(.*)/\2/p')
+# git の語: すぐ前が英数字・_・.・- でなく、すぐ後が英数字・_・. でない（大文字小文字を問わない）
+printf '%s' "$pre" | grep -Eiq '(^|[^A-Za-z0-9_.-])git([^A-Za-z0-9_.]|$)' || exit 0
+# commit を含む語（前後の文字は問わない）
+printf '%s' "$pre" | grep -Eiq 'commit' || exit 0
 
-if printf '%s' "$options" | grep -Eq '(^|[[:space:]])(--no-verify|-[[:alpha:]]*n[[:alpha:]]*)([[:space:]]|$)'; then
-  printf '%s' "git commit のフックを飛ばすオプション（--no-verify・-n）は使わない。コミットの決まりに当たったときは、出た理由に沿って直すか、例外の印（No-Issue: / Spec-Unchanged: と理由）をメッセージに書く。"
-  exit 1
+# 決まった形: 前後の空白を除いた全体が許可文字だけで、半角空白で分けるとちょうど 4 語
+trimmed="$command"
+while :; do
+  case "$trimmed" in
+    ' '* | $'\t'* | $'\n'*) trimmed="${trimmed#?}" ;;
+    *) break ;;
+  esac
+done
+while :; do
+  case "$trimmed" in
+    *' ' | *$'\t' | *$'\n') trimmed="${trimmed%?}" ;;
+    *) break ;;
+  esac
+done
+
+allowed_re='^[-A-Za-z0-9_./=:,@%+ ]+$'
+if [[ "$trimmed" =~ $allowed_re ]]; then
+  IFS=' ' read -r -a words <<<"$trimmed"
+  if [ "${#words[@]}" -eq 4 ] \
+    && { [ "${words[0]}" = ".sfk/sfk" ] || [ "${words[0]}" = "./.sfk/sfk" ]; } \
+    && [ "${words[1]}" = "commit" ] \
+    && [ "${words[2]}" = "-F" ] \
+    && [ "${words[3]:0:1}" != "-" ]; then
+    exit 0
+  fi
 fi
 
-if printf '%s' "$command" | grep -Eq 'core\.hooksPath'; then
-  printf '%s' "git の core.hooksPath を変えてコミットしない。コミットの決まりの確かめ（.githooks/commit-msg）を通す。"
-  exit 1
-fi
+# 当たった語: 前処理したコマンドを空白で分けた語のうち、最初に commit を含む語
+hit=""
+set -f
+IFS=$' \t\n\r'
+for w in $pre; do
+  case "$(printf '%s' "$w" | tr 'A-Z' 'a-z')" in
+    *commit*)
+      hit="$w"
+      break
+      ;;
+  esac
+done
+set +f
 
-if ! sfk_commit_hook_ok "$target_root"; then
-  hooks_dir=$(sfk_git_hooks_dir "$target_root" || true)
-  printf '%s' "git が使うフックの置き場（${hooks_dir:-確認できません}）に、実行できる sfk の commit-msg がないため、コミットの決まりを確かめられません。./.sfk/sfk update を流してからコミットし直す。"
-  exit 1
-fi
-
-exit 0
+printf '%s\n' "このコマンドは \`git\` と \`${hit}\` を含むため止めた。"
+printf '%s\n' "- コミットは \`.sfk/sfk commit -F <ファイル>\` を単独で流す。メッセージはファイルに書き（Write ツールなど）、\`git add\` などの前後のコマンドは別に流す。"
+printf '%s\n' "- worktree では、その worktree の中で \`.sfk/sfk commit -F <ファイル>\` を流す（\`git -C\` は使わない）。"
+printf '%s\n' "- このコマンド全体を流していない。前の手順も流し直す。"
+printf '%s\n' "- コードや文書の中の文字列を探すときは、Grep ツール（AGY は検索ツール）を使う。git の履歴を語で探すときは、語に commit を含めない。"
+printf '%s\n' "- 名前やパスに commit を含むファイルを git のコマンドに渡すときは、上のディレクトリを指定する。"
+printf '%s' "- issue・PR の題やコマンドの引数に \`git\` と commit の語を並べない。本文はファイルに書いて \`--body-file\` で渡す。"
+exit 1
