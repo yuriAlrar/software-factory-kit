@@ -39,16 +39,17 @@
 | --- | --- | --- | --- | --- |
 | `spec-writer` | `.claude/agents/spec-writer.md` | `true` | `pro`（または `inherit`） | 機能の仕様を issue 本文へ、保守対象のみ `<specsDir>` へ書く |
 | `implementer` | `.claude/agents/implementer.md` | `true` | `inherit` | 確定した仕様どおりに実装する（テスト・仕様書・issue は触らない） |
-| `unit-tester` | `.claude/agents/unit-tester.md` | `true` | `inherit` | 仕様と「要件と関数の対応表」だけから単体テストを書く（実装の説明を渡さない） |
+| `unit-tester` | `.claude/agents/unit-tester.md` | `true` | `inherit` | 仕様だけからテスト計画を issue のコメントに出し、そのあと仕様と「要件と関数の対応表」だけから単体テストを書く（実装の説明を渡さない） |
 | `code-reviewer` | `.claude/agents/code-reviewer.md` | `true` | `pro`（または `inherit`） | 実装・テストをレビューし、この PJ の Wiki（`.sfk/sfk wiki`）を更新する（実装・テスト・仕様書は触らない） |
 | `review-requester` | `.claude/agents/review-requester.md` | `true` | `flash` | ブランチを push して `.sfk/sfk pr-base` 宛てに PR を出す（コード・仕様・issue は触らない） |
 
 ### 手順（1〜7）
 
-手順 1〜7（1: 仕様 → 2: 実装 → 3: テスト → 4: 判定 → 5: レビュー（3 回差し戻しで打ち止め）→ 6: 最終確認 → 7: レビュー依頼と振り返り）は `.claude/CLAUDE.md` に従います。
+手順 1〜7（1: 仕様 → 2: 実装とテスト計画 → 3: テスト → 4: 判定 → 5: レビュー（3 回差し戻しで打ち止め）→ 6: 最終確認 → 7: レビュー依頼と振り返り）は `.claude/CLAUDE.md` に従います。
 
 - オーケストレーション時は、メインは仕様・実装・テストを自分で書かず、受け渡し・判定・最終確認・振り返りを担います。
-- `unit-tester` へは「issue 番号（と保守仕様書のパス）」と「`implementer` 報告の『要件と関数の対応表』」だけを渡します。実装の中身・説明・想定ケースは渡しません。
+- 手順 2 では、互いに独立した要件ごとに `implementer` を複数 `invoke_subagent` で並列に動かし（触るファイルを担当ごとに分ける）、同時に `unit-tester` にテスト計画を出させます（直列にするときは理由を 1 行伝える）。
+- `unit-tester` へは、計画の段階では「issue 番号（と保守仕様書のパス）」だけを、テストを書く段階ではそれに加えて「`implementer` 報告の『要件と関数の対応表』」だけを渡します。実装の中身・説明・想定ケースは渡しません。計画を確かめ、ユーザーの承認を待つかを決めてからテストを書かせます。
 - `code-reviewer` からの差し戻しは、「実装担当への指摘」を `implementer` に、「テスト担当への指摘」を `unit-tester` に、それぞれ該当箇所だけを渡します。
 - 手順 7 では `review-requester` を `invoke_subagent` でバックグラウンド起動し、その間にメインがスキル `harness-issues`（`.claude/skills/harness-issues/SKILL.md`）で振り返り、改善点があれば `sfk` リポジトリの issue に積みます。
 
