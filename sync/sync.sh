@@ -8,13 +8,26 @@ FORCE=0
 QUIET=0
 NO_UPGRADE_CHECK=0
 STATUS_FILE=""
+ORIG_ARGS=("$@")
+
+# 同期の実行をまたぐ印（R9。この実行と、そこから起動した処理の中だけで効く）
+#   SFK_SYNC_RESTARTED=1 : 取得元の同期の本体でやり直した処理（もう一度やり直さない）
+#   SFK_SYNC_FETCHED=1   : 取得済み（アーカイブを取り直さない）
+#   SFK_SYNC_KIT_VERSION : やり直す前の処理が決めた版
+RESTARTED=0
+[ "${SFK_SYNC_RESTARTED:-}" = "1" ] && RESTARTED=1
+ALREADY_FETCHED=0
+[ "${SFK_SYNC_FETCHED:-}" = "1" ] && ALREADY_FETCHED=1
+INHERITED_VERSION="${SFK_SYNC_KIT_VERSION:-}"
+INHERITED_FALLBACK="${SFK_SYNC_OFFLINE_FALLBACK:-0}"
+unset SFK_SYNC_FETCHED SFK_SYNC_KIT_VERSION SFK_SYNC_OFFLINE_FALLBACK
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --force|-f) FORCE=1; shift ;;
     --quiet|-q) QUIET=1; shift ;;
     --no-upgrade-check) NO_UPGRADE_CHECK=1; shift ;;
-    --status-file) STATUS_FILE="${2:-}"; shift 2 ;;
+    --status-file) STATUS_FILE="${2:-}"; shift $(( $# > 1 ? 2 : 1 )) ;;
     *) shift ;;
   esac
 done
@@ -29,10 +42,34 @@ write_status() {
   local detail="${2:-}"
   if [ -n "$STATUS_FILE" ]; then
     {
-      printf 'state=%s\n' "$state"
-      printf 'detail=%s\n' "$detail"
-    } > "$STATUS_FILE" 2>/dev/null || true
+      {
+        printf 'state=%s\n' "$state"
+        printf 'detail=%s\n' "$detail"
+      } > "$STATUS_FILE"
+    } 2>/dev/null || true
   fi
+}
+
+# 使える同期の本体か: 通常ファイル・読める・空でない・bash -n が通る（何も出力しない）
+is_usable_sync_body() {
+  local f="$1"
+  [ -f "$f" ] && [ -r "$f" ] && [ -s "$f" ] || return 1
+  bash -n "$f" >/dev/null 2>&1
+}
+
+# 取得元の sync/sync.sh が、いま動いている自分のファイルとバイト単位で違い、使えるなら、それに任せて処理をやり直す（R2）。
+# 1 回の同期の実行でやり直すのは 1 回まで。取得は済んだものとして、やり直した先ではアーカイブを取り直さない。
+restart_with_source_if_different() {
+  local src_dir="$1" cand="${1}/sync/sync.sh" rc
+  [ "$RESTARTED" -eq 0 ] || return 0
+  [ -f "$0" ] || return 0
+  cmp -s "$0" "$cand" 2>/dev/null
+  rc=$?
+  [ "$rc" -eq 1 ] || return 0
+  is_usable_sync_body "$cand" || return 0
+  SFK_PROJECT_ROOT="$PROJECT_ROOT" SFK_SYNC_RESTARTED=1 SFK_SYNC_FETCHED=1 SFK_SYNC_KIT_VERSION="${KIT_VERSION:-}" SFK_SYNC_OFFLINE_FALLBACK="${offline_fallback:-0}" \
+    exec bash "$cand" ${ORIG_ARGS[@]+"${ORIG_ARGS[@]}"}
+  return 0
 }
 
 send_desktop_notify() {
@@ -165,12 +202,12 @@ kill_tree() {
   return 0
 }
 
-# 5 秒までで git ls-remote を流す（標準出力に結果を出す。時間切れ・失敗は 1）。
+# 5 秒までで git ls-remote を流す（引数は ls-remote 以降のすべて）（標準出力に結果を出す。時間切れ・失敗は 1）。
 # 認証は聞かない（GIT_TERMINAL_PROMPT=0）。時間切れのときは git の子プロセスごと止め、待ちの sleep も残さない。
-ls_remote_tags() {
+bounded_ls_remote() {
   local out pid wd rc
   out=$(mktemp "${TMPDIR:-/tmp}/sfk-tags.XXXXXX" 2>/dev/null) || return 1
-  ( GIT_TERMINAL_PROMPT=0 exec git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=5 ls-remote --tags "https://github.com/${REPO}.git" ) > "$out" 2>/dev/null </dev/null &
+  ( GIT_TERMINAL_PROMPT=0 exec git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=5 ls-remote "$@" ) > "$out" 2>/dev/null </dev/null &
   pid=$!
   # sleep が小数を受け付けない環境では 1 秒刻みにする（打ち切りを 5 秒より早めない）
   local step=0.2 ticks=25
@@ -191,6 +228,10 @@ ls_remote_tags() {
   [ "$rc" -eq 0 ] && cat "$out"
   rm -f "$out"
   [ "$rc" -eq 0 ]
+}
+
+ls_remote_tags() {
+  bounded_ls_remote --tags "https://github.com/${REPO}.git"
 }
 
 # git ls-remote --tags の出力（標準入力）から、コミット $1 を指すタグ名を出す。
@@ -318,7 +359,7 @@ deploy_from_source() {
     return 0
   fi
 
-  if [ "$FORCE" -eq 0 ] && [ -n "$PREV_STAMP" ] && [ "$PREV_STAMP" = "$stamp" ] && [ -f "${PROJECT_ROOT}/.sfk/kit/VERSION" ] && deploy_is_complete; then
+  if [ "$FORCE" -eq 0 ] && [ -n "$PREV_STAMP" ] && [ "$PREV_STAMP" = "$stamp" ] && [ -f "${PROJECT_ROOT}/.sfk/kit/VERSION" ] && deploy_is_complete && is_usable_sync_body "${PROJECT_ROOT}/.sfk/kit/sync/sync.sh"; then
     rewrite_deploy_version
     write_status "up-to-date" "$stamp"
     check_template_upgrades
@@ -349,6 +390,7 @@ if [ -n "${SFK_LOCAL_SOURCE:-}" ] && [ -d "${SFK_LOCAL_SOURCE}" ]; then
   local_rev=$(git -C "$SFK_LOCAL_SOURCE" rev-parse --short HEAD 2>/dev/null || echo "local")
   local_hash=$(find "$SFK_LOCAL_SOURCE" -maxdepth 4 -not -path '*/.git/*' -type f -exec ls -l {} + 2>/dev/null | shasum | cut -c1-12 || echo "0")
   resolve_local_version "$SFK_LOCAL_SOURCE"
+  restart_with_source_if_different "$SFK_LOCAL_SOURCE"
   deploy_from_source "$SFK_LOCAL_SOURCE" "local@${local_rev}@${local_hash}"
   run_git_entry all
   exit 0
@@ -382,7 +424,9 @@ fetched_at=0
 
 # Step 1: Fetch 判定（TTL 内 & キャッシュ済みならネットワーク接続しない）
 need_fetch=0
-if [ "$FORCE" -eq 1 ] || [ ! -d "$CACHE_SRC" ] || [ -z "$cached_sha" ]; then
+if [ "$ALREADY_FETCHED" -eq 1 ]; then
+  need_fetch=0
+elif [ "$FORCE" -eq 1 ] || [ ! -d "$CACHE_SRC" ] || [ -z "$cached_sha" ]; then
   need_fetch=1
 else
   elapsed=$((now_epoch - fetched_at))
@@ -393,6 +437,10 @@ fi
 
 offline_fallback=0
 went_network=0
+# シムが取得した直後は、ネットワークに出た扱い（版のタグを調べる）。やり直した処理は版を引き継ぐ
+[ "$ALREADY_FETCHED" -eq 1 ] && [ "$RESTARTED" -eq 0 ] && went_network=1
+# やり直す前に取得できていなかったとき、その印を引き継ぐ（「注意: リモート確認できなかった…」のログを残す）
+[ "$RESTARTED" -eq 1 ] && [ "$INHERITED_FALLBACK" = "1" ] && offline_fallback=1
 if [ "$need_fetch" -eq 1 ] && [ "${SFK_OFFLINE:-0}" != "1" ]; then
   if command -v curl >/dev/null 2>&1 && command -v tar >/dev/null 2>&1; then
     went_network=1
@@ -402,7 +450,7 @@ if [ "$need_fetch" -eq 1 ] && [ "${SFK_OFFLINE:-0}" != "1" ]; then
       "https://api.github.com/repos/${REPO}/commits/${REF}" 2>/dev/null | tr -d '[:space:]' || true)
 
     if [ -z "$remote_sha" ] && command -v git >/dev/null 2>&1; then
-      remote_sha=$(git ls-remote "https://github.com/${REPO}.git" "refs/heads/${REF}" "refs/tags/${REF}" 2>/dev/null | head -1 | awk '{print $1}' || true)
+      remote_sha=$(bounded_ls_remote "https://github.com/${REPO}.git" "refs/heads/${REF}" "refs/tags/${REF}" 2>/dev/null | head -1 | awk '{print $1}' || true)
     fi
 
     if [ -n "$remote_sha" ] && [ "$remote_sha" = "$cached_sha" ] && [ -d "$CACHE_SRC" ]; then
@@ -449,7 +497,12 @@ fi
 # Step 2: Deploy（キャッシュがあれば Worktree へ展開）
 if [ -d "$CACHE_SRC" ] && [ -f "${CACHE_SRC}/sync/deploy.sh" ]; then
   short_sha=$(printf '%s' "${cached_sha:-cached}" | cut -c1-12)
-  resolve_remote_version "${REPO}@${REF}@${short_sha}" "${cached_sha:-}" "$went_network"
+  if [ "$RESTARTED" -eq 1 ] && { [ "$INHERITED_VERSION" = "unknown" ] || is_version_tag "$INHERITED_VERSION"; }; then
+    KIT_VERSION="$INHERITED_VERSION"
+  else
+    resolve_remote_version "${REPO}@${REF}@${short_sha}" "${cached_sha:-}" "$went_network"
+  fi
+  restart_with_source_if_different "$CACHE_SRC"
   deploy_from_source "$CACHE_SRC" "${REPO}@${REF}@${short_sha}"
   if [ "$offline_fallback" -eq 1 ] && [ "$FORCE" -eq 1 ]; then
     log "注意: リモート確認できなかったためローカルキャッシュ（${short_sha}）を使用しました。"
