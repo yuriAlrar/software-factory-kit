@@ -57,6 +57,9 @@ export const DEFAULT_CONFIG = Object.freeze({
   wiki: {
     enabled: true,
   },
+  worktree: {
+    include: [],
+  },
 })
 
 function isPlainObject(value) {

@@ -58,5 +58,8 @@
   },
   "wiki": {
     "enabled": true
+  },
+  "worktree": {
+    "include": []
   }
 }

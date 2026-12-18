@@ -12,6 +12,7 @@
       "write_file(**/.sfk/.manifest)",
       "write_file(**/.sfk/.last-deploy)",
       "write_file(**/.githooks/**)",
+      "write_file(**/.git/hooks/**)",
       "write_file(**/.agents/**)",
       "write_file(**/.worktreeinclude)",
       "write_file(**/orca.yaml)",

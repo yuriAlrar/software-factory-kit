@@ -89,6 +89,46 @@ print_protected_paths() {
   fi
 }
 
+# doctor 用: git が使うフックの入口の確認（R8 と同じ条件）。ok / warn のカウンタを更新する
+check_git_hooks_entry() {
+  git -C "$PROJECT_ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1 || return 0
+  local hooks_dir local_hp name common_raw common_hooks tpl reported=""
+  hooks_dir=$(sfk_git_hooks_dir "$PROJECT_ROOT" || true)
+  local_hp=$(git -C "$PROJECT_ROOT" config --get core.hooksPath 2>/dev/null || true)
+  common_raw=$(git -C "$PROJECT_ROOT" rev-parse --git-common-dir 2>/dev/null || true)
+  case "$common_raw" in
+    /*) ;;
+    *) common_raw="${PROJECT_ROOT}/${common_raw}" ;;
+  esac
+  common_hooks="$(cd "$common_raw" 2>/dev/null && pwd -P)/hooks"
+
+  if sfk_commit_hook_ok "$PROJECT_ROOT"; then
+    echo "  [OK]   git が使うフックの置き場 = ${hooks_dir}（sfk の commit-msg あり）"
+    ok=$((ok + 1))
+  elif [ -n "$local_hp" ] && [ -f "${hooks_dir}/commit-msg" ] && ! sfk_hook_is_sfk "${hooks_dir}/commit-msg"; then
+    echo "  [WARN] sfk 以外の core.hooksPath が使われています（${local_hp} → ${hooks_dir}）。コミットの決まりが動きません（core.hooksPath を設定するスクリプトや設定を消してください）"
+    warn=$((warn + 1))
+  elif [ -f "${common_hooks}/commit-msg" ] && ! sfk_hook_is_sfk "${common_hooks}/commit-msg"; then
+    echo "  [WARN] 共通フック置き場に sfk 以外のファイルがあります（${common_hooks}/commit-msg）。sfk の中継を置けません"
+    warn=$((warn + 1))
+    reported="commit-msg"
+  else
+    echo "  [WARN] git が使うフックの置き場（${hooks_dir:-不明}）に実行できる sfk の中継がありません（./.sfk/sfk update で置けます）"
+    warn=$((warn + 1))
+  fi
+
+  # 共通フック置き場のほかのフックにある sfk 以外のファイル
+  for tpl in "${KIT_DIR}"/templates/githooks/*; do
+    [ -f "$tpl" ] || continue
+    name=$(basename "$tpl")
+    [ "$name" = "$reported" ] && continue
+    if [ -f "${common_hooks}/${name}" ] && ! sfk_hook_is_sfk "${common_hooks}/${name}"; then
+      echo "  [WARN] 共通フック置き場に sfk 以外のファイルがあります（${common_hooks}/${name}）。sfk の中継を置けません"
+      warn=$((warn + 1))
+    fi
+  done
+}
+
 # doctor 用: policy.protectedPaths の移行判定（jq・正常な config.json があるときだけ呼ぶ）
 check_protected_paths_config() {
   local cfg="${PROJECT_ROOT}/.sfk/config.json"
@@ -218,8 +258,22 @@ case "$cmd" in
       count=$(wc -l < "${PROJECT_ROOT}/.sfk/.manifest" | tr -d '[:space:]')
       echo "同期ファイル: ${count} 件"
     fi
-    hooks_path=$(git -C "$PROJECT_ROOT" config --get core.hooksPath 2>/dev/null || echo "未設定")
-    echo "git hooks:    ${hooks_path}"
+    if hooks_dir=$(sfk_git_hooks_dir "$PROJECT_ROOT") && [ -n "$hooks_dir" ]; then
+      status_hp=$(git -C "$PROJECT_ROOT" config --get core.hooksPath 2>/dev/null || true)
+      if sfk_hook_is_relay "${hooks_dir}/commit-msg"; then
+        echo "git hooks:    ${hooks_dir}（sfk 中継）"
+      elif [ -n "$status_hp" ]; then
+        if sfk_hook_is_sfk "${hooks_dir}/commit-msg"; then
+          echo "git hooks:    ${status_hp}（sfk）"
+        else
+          echo "git hooks:    ${status_hp}（sfk 以外）"
+        fi
+      else
+        echo "git hooks:    ${hooks_dir}（sfk 以外）"
+      fi
+    else
+      echo "git hooks:    確認できません（git リポジトリではありません）"
+    fi
     if [ -f "${KIT_DIR}/scripts/upgrade-templates.mjs" ] && command -v node >/dev/null 2>&1; then
       pending=$(SFK_PROJECT_ROOT="$PROJECT_ROOT" SFK_KIT_DIR="$KIT_DIR" node "${KIT_DIR}/scripts/upgrade-templates.mjs" --check --brief 2>/dev/null || true)
       if [ -n "$pending" ]; then
@@ -299,14 +353,7 @@ case "$cmd" in
       fi
     fi
 
-    hooks_path=$(git -C "$PROJECT_ROOT" config --get core.hooksPath 2>/dev/null || true)
-    if [ "$hooks_path" = ".sfk/.githooks" ] || [ "$hooks_path" = ".githooks" ]; then
-      echo "  [OK]   git core.hooksPath = ${hooks_path}"
-      ok=$((ok + 1))
-    else
-      echo "  [WARN] git core.hooksPath = ${hooks_path:-未設定}（./.sfk/sfk update で自動設定できます）"
-      warn=$((warn + 1))
-    fi
+    check_git_hooks_entry
 
     if [ -f "${KIT_DIR}/scripts/upgrade-templates.mjs" ] && command -v node >/dev/null 2>&1; then
       pending=$(SFK_PROJECT_ROOT="$PROJECT_ROOT" SFK_KIT_DIR="$KIT_DIR" node "${KIT_DIR}/scripts/upgrade-templates.mjs" --check --brief 2>/dev/null || true)

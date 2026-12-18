@@ -54,7 +54,7 @@ curl -fsSL https://raw.githubusercontent.com/yuriAlrar/software-factory-kit/main
 ### ツール別の初回設定
 
 - **Git Worktree（手動 `git worktree add` を含む全ツール）**:
-  - `.githooks/post-checkout` が新規 worktree 作成時を検知し、自動でハーネスを展開します（オフラインかつキャッシュ空のときは親リポから自動引き継ぎ）。
+  - 共通フック置き場（`.git/hooks/`）の sfk の中継が、新規 worktree 作成時（`post-checkout`）に自動でハーネスを展開し、Git フック（`.sfk/.githooks/`）を使えるようにします（オフラインかつキャッシュ空のときは親リポから自動引き継ぎ）。導入先固有の git 管理外ファイル（`.env` など）は `.sfk/config.json` の `worktree.include` に書くと、作成時にだけ親から写されます。
 - **Orca IDE**:
   - `orca.yaml` がリポジトリに含まれていれば、新規 Worktree 作成時に自動で `.sfk/sync.sh` が完了してからエージェントが起動します（追加設定不要）。
 - **VSCode**:
@@ -113,5 +113,5 @@ git diff            # 差分を確認してコミット
 3. **旧フックの重複整理**
    - 非破壊マージにより、旧フック定義が `.claude/settings.json` や `.agents/hooks.json` に残る場合があります（`./.sfk/sfk doctor` が `sfk` 以外の併存フックを `[WARN]` で一覧表示します）。
    - `sfk` の `.sfk/run-hook.sh` と役割が重複する旧フックエントリおよび不要になった旧スクリプト（`.claude/hooks/*`・`.agents/hooks/*` 等）を手動で削除してください（PJ 固有の独自フックはそのまま残して問題ありません）。
-4. **`core.hooksPath` を上書きする既存スクリプトの確認**
-   - `package.json` の `prepare` やセットアップスクリプトに `git config core.hooksPath .githooks` のような旧設定が残っていると、`npm install` 時に `.sfk/.githooks` から戻ってしまいます。不要になった旧 `.githooks` 設定は削除するか、`.sfk/.githooks` へ統一してください。
+4. **`core.hooksPath` を設定する既存スクリプトの確認**
+   - sfk の Git フックは共通フック置き場（`.git/hooks/`）の中継から動きます。`package.json` の `prepare` やセットアップスクリプトに `git config core.hooksPath .githooks`（や `.husky` 等）のような設定が残っていると、`core.hooksPath` が設定された時点で中継が使われなくなり、コミットの決まりが動きません（`./.sfk/sfk doctor` が `[WARN]`、エージェントのコミットも止まります）。`core.hooksPath` を設定するスクリプトは消してください。

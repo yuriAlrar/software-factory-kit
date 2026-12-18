@@ -138,10 +138,8 @@ now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   printf 'deployed_at=%s\n' "$now"
 } > "$LAST_DEPLOY"
 
-# 7. core.hooksPath が未設定なら自動同期の .sfk/.githooks を自動有効化（既存 .githooks 設定は維持）
-if [ -d "$GITHOOKS_DEST" ] && command -v git >/dev/null 2>&1; then
-  current_hooks=$(git -C "$TARGET_DIR" config --get core.hooksPath 2>/dev/null || true)
-  if [ -z "$current_hooks" ]; then
-    git -C "$TARGET_DIR" config core.hooksPath .sfk/.githooks 2>/dev/null || true
-  fi
+# 7. Git の入口を整える: 共通フック置き場に中継を置き、sfk の hooksPath（.sfk/.githooks）は外す。
+#    .worktreeinclude は PJ の写す一覧（worktree.include）を含めて作り直す。失敗しても展開は成功として扱う。
+if [ -f "${KIT_DEST}/sync/git-entry.sh" ]; then
+  bash "${KIT_DEST}/sync/git-entry.sh" "$TARGET_DIR" setup --quiet </dev/null >/dev/null 2>&1 || true
 fi

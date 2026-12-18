@@ -25,6 +25,7 @@ export const DEFAULT_PROTECTED_PATHS = Object.freeze([
   '.sfk/.manifest',
   '.sfk/.last-deploy',
   '.githooks/',
+  '.git/hooks/',
   '.agents/',
   '.worktreeinclude',
   'orca.yaml',

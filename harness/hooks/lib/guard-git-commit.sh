@@ -29,9 +29,9 @@ if printf '%s' "$command" | grep -Eq 'core\.hooksPath'; then
   exit 1
 fi
 
-hooks_path=$(git config --get core.hooksPath 2>/dev/null || true)
-if [ "$hooks_path" != ".sfk/.githooks" ] && [ "$hooks_path" != ".githooks" ]; then
-  printf '%s' "git の core.hooksPath が .sfk/.githooks（または .githooks）になっていないため、コミットの決まりを確かめられません（今: ${hooks_path:-未設定}）。./.sfk/sfk update または git config core.hooksPath .sfk/.githooks を実行してからコミットし直す。"
+if ! sfk_commit_hook_ok "$target_root"; then
+  hooks_dir=$(sfk_git_hooks_dir "$target_root" || true)
+  printf '%s' "git が使うフックの置き場（${hooks_dir:-確認できません}）に、実行できる sfk の commit-msg がないため、コミットの決まりを確かめられません。./.sfk/sfk update を流してからコミットし直す。"
   exit 1
 fi
 

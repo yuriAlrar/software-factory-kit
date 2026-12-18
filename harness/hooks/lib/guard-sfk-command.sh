@@ -15,14 +15,16 @@ command="${1:-}"
 cd "${SFK_PROJECT_ROOT:-.}" || exit 0
 
 # 高速パス: 次のどれにも当たらないときだけ Node の判定本体を省く（判定本体の正規化より狭くしない）。
-#   - 既定の保護パスの断片がコマンドにある
+#   - 既定の保護パスの断片がコマンドにある（生の文字列と、引用符・バックスラッシュを外した形の両方で見る）
 #   - policy.protectedPaths の追加分がある（判定本体が // や /./・引用符連結を正規化して拒否しうるため必ず通す）
 #   - コマンドに cd / pushd / popd が語として含まれる（引用符・バックスラッシュを外した形で見る。作業ディレクトリの移動を判定本体が解決するため）
 #   - 始まりの作業ディレクトリ（フック入力の cwd）がリポジトリのルートでない
-DEFAULT_HINT_RE='(\.sfk|\.claude|\.agents|\.githooks|\.worktreeinclude|orca\.yaml|\.vscode/tasks\.json|\.github/workflows/sfk-policy\.yml)'
+DEFAULT_HINT_RE='(\.sfk|\.claude|\.agents|\.githooks|\.git|\.worktreeinclude|orca\.yaml|\.vscode/tasks\.json|\.github/workflows/sfk-policy\.yml)'
 MOVE_RE='(^|[^[:alnum:]_])(cd|pushd|popd)([^[:alnum:]_]|$)'
 needs_guard=0
 if printf '%s' "$command" | grep -Eq "$DEFAULT_HINT_RE"; then
+  needs_guard=1
+elif printf '%s' "$command" | tr -d '\\\047\042' | grep -Eq "$DEFAULT_HINT_RE"; then
   needs_guard=1
 elif [ -n "$(sfk_config_list '.policy.protectedPaths')" ]; then
   needs_guard=1

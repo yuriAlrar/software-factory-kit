@@ -62,7 +62,7 @@ cfg_get() {
   local fallback="$2"
   if [ -f "$CONFIG_FILE" ] && command -v jq >/dev/null 2>&1; then
     local val
-    val=$(jq -r "$expr // empty" "$CONFIG_FILE" 2>/dev/null || true)
+    val=$(jq -r "($expr) | select(. != null)" "$CONFIG_FILE" 2>/dev/null || true)
     if [ -n "$val" ]; then
       printf '%s' "$val"
       return 0
@@ -71,9 +71,28 @@ cfg_get() {
   printf '%s' "$fallback"
 }
 
+# Git 入口の整備（中継・.worktreeinclude・worktree への写し）を kit のスクリプトに任せる。失敗しても同期は止めない。
+# 標準出力には何も出さない（AGY のセッション開始は標準出力が protojson のみ）。
+run_git_entry() {
+  local mode="$1"
+  local ge="${PROJECT_ROOT}/.sfk/kit/sync/git-entry.sh"
+  if [ ! -f "$ge" ] && [ "${SFK_WORKTREE_CREATED:-}" = "1" ] && command -v git >/dev/null 2>&1; then
+    # kit が未展開の新しい worktree（autoSync=false、またはオフラインでキャッシュ空）: 作成の合図の写しだけは親のチェックアウトの kit で行う
+    local parent
+    parent=$(git -C "$PROJECT_ROOT" worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')
+    [ -n "$parent" ] && ge="${parent}/.sfk/kit/sync/git-entry.sh"
+  fi
+  [ -f "$ge" ] || return 0
+  local args=()
+  [ "$QUIET" -eq 1 ] && args+=(--quiet)
+  bash "$ge" "$PROJECT_ROOT" "$mode" ${args[@]+"${args[@]}"} </dev/null >/dev/null || true
+  return 0
+}
+
 AUTO_SYNC=$(cfg_get '.kit.autoSync' 'true')
 if [ "$AUTO_SYNC" = "false" ] && [ "$FORCE" -eq 0 ]; then
   write_status "skipped" "autoSync=false"
+  run_git_entry copy
   exit 0
 fi
 
@@ -110,6 +129,22 @@ check_template_upgrades() {
   fi
 }
 
+# 展開の完全さ: .sfk/.manifest があり、空でない全行のパスが通常ファイルとして存在する。
+# .sfk/.githooks/ 配下は実行権限も要る。
+deploy_is_complete() {
+  local manifest="${PROJECT_ROOT}/.sfk/.manifest"
+  [ -f "$manifest" ] || return 1
+  local rel
+  while IFS= read -r rel || [ -n "$rel" ]; do
+    case "$rel" in *[![:space:]]*) ;; *) continue ;; esac
+    [ -f "${PROJECT_ROOT}/${rel}" ] || return 1
+    case "$rel" in
+      .sfk/.githooks/*) [ -x "${PROJECT_ROOT}/${rel}" ] || return 1 ;;
+    esac
+  done < "$manifest"
+  return 0
+}
+
 deploy_from_source() {
   local src_dir="$1"
   local stamp="$2"
@@ -120,7 +155,7 @@ deploy_from_source() {
     return 0
   fi
 
-  if [ "$FORCE" -eq 0 ] && [ -n "$PREV_STAMP" ] && [ "$PREV_STAMP" = "$stamp" ] && [ -f "${PROJECT_ROOT}/.sfk/kit/VERSION" ]; then
+  if [ "$FORCE" -eq 0 ] && [ -n "$PREV_STAMP" ] && [ "$PREV_STAMP" = "$stamp" ] && [ -f "${PROJECT_ROOT}/.sfk/kit/VERSION" ] && deploy_is_complete; then
     write_status "up-to-date" "$stamp"
     check_template_upgrades
     return 0
@@ -151,6 +186,7 @@ if [ -n "${SFK_LOCAL_SOURCE:-}" ] && [ -d "${SFK_LOCAL_SOURCE}" ]; then
   local_rev=$(git -C "$SFK_LOCAL_SOURCE" rev-parse --short HEAD 2>/dev/null || echo "local")
   local_hash=$(find "$SFK_LOCAL_SOURCE" -maxdepth 4 -not -path '*/.git/*' -type f -exec ls -l {} + 2>/dev/null | shasum | cut -c1-12 || echo "0")
   deploy_from_source "$SFK_LOCAL_SOURCE" "local@${local_rev}@${local_hash}"
+  run_git_entry all
   exit 0
 fi
 
@@ -256,4 +292,5 @@ else
   write_status "offline-missing" "${REPO}@${REF}"
 fi
 
+run_git_entry all
 exit 0

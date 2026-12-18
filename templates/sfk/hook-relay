@@ -1,0 +1,63 @@
+#!/bin/bash
+# sfk-hook-relay: sfk が共通フック置き場（<git-common-dir>/hooks）に置く Git フックの中継です。
+# 同期（sync.sh / deploy.sh / sfk update）が自動で置き直します。編集しないでください。
+# 動作: git が呼んだ worktree の .sfk/.githooks/<フック名> を実行する。無ければ同期してから試す。
+set -u
+
+HOOK_NAME=$(basename "$0")
+ROOT=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
+{ [ -n "$ROOT" ] && [ -d "$ROOT" ]; } || exit 0
+
+TARGET="${ROOT}/.sfk/.githooks/${HOOK_NAME}"
+
+run_sync() {
+  [ -f "${ROOT}/.sfk/sync.sh" ] || return 0
+  (
+    unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX
+    cd "$ROOT" || exit 0
+    export SFK_PROJECT_ROOT="$ROOT"
+    if [ "$1" = "created" ]; then
+      SFK_WORKTREE_CREATED=1 bash "${ROOT}/.sfk/sync.sh" --quiet </dev/null >/dev/null 2>&1
+    else
+      bash "${ROOT}/.sfk/sync.sh" --quiet </dev/null >/dev/null 2>&1
+  fi
+  ) || true
+}
+
+CREATED=0
+if [ "$HOOK_NAME" = "post-checkout" ] && printf '%s' "${1:-}" | grep -Eq '^0+$'; then
+  CREATED=1
+fi
+
+# 作成の合図: その worktree で必ず同期する（展開の完全さの確認と PJ の写す一覧の写しを含む）
+if [ "$CREATED" -eq 1 ]; then
+  run_sync created
+fi
+
+if [ ! -x "$TARGET" ] || [ ! -f "$TARGET" ]; then
+  # 作成の合図以外は、無いときに同期してから試す
+  [ "$CREATED" -eq 1 ] || run_sync normal
+fi
+
+if { [ ! -x "$TARGET" ] || [ ! -f "$TARGET" ]; } && [ "$CREATED" -eq 1 ]; then
+  # オフライン・キャッシュ空のときは、親のチェックアウトの kit から展開する
+  # 親のチェックアウトは git worktree list の 1 行目（bare なら無し）
+  first_block=$(git worktree list --porcelain 2>/dev/null | awk '/^$/ {exit} {print}')
+  main_root=""
+  if [ -n "$first_block" ] && ! printf '%s\n' "$first_block" | grep -Fxq 'bare'; then
+    main_root=$(printf '%s\n' "$first_block" | sed -n '1s/^worktree //p')
+  fi
+  if [ -n "$main_root" ] && [ "$main_root" != "$ROOT" ] && [ -f "${main_root}/.sfk/kit/sync/deploy.sh" ] && [ -f "${ROOT}/.sfk/sync.sh" ]; then
+    stamp="worktree-inherited"
+    [ -f "${main_root}/.sfk/.last-deploy" ] && stamp=$(head -1 "${main_root}/.sfk/.last-deploy" 2>/dev/null || echo "worktree-inherited")
+    ( unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX
+      bash "${main_root}/.sfk/kit/sync/deploy.sh" "${main_root}/.sfk/kit" "$ROOT" "$stamp" </dev/null >/dev/null 2>&1 ) || true
+  fi
+fi
+
+if [ -x "$TARGET" ] && [ -f "$TARGET" ]; then
+  exec "$TARGET" "$@"
+fi
+
+# 見つからない・sfk 導入前のブランチ: フェイルオープン（CI の policy ジョブが最後の関門）
+exit 0
