@@ -56,6 +56,9 @@ describe('#57 R8 コミットのガードは、実際に git が使うフック�
   // #62: コミットは .sfk/sfk commit に一本化された。ガードは git commit を引数を問わず止め、
   // フックを通すことは sfk commit が .sfk/.githooks を直接確かめて行う（共通フック置き場の中継には頼らない）。
   function stageAndMsg(root, name = 'new.txt') {
+    // sfk commit は GIT_CONFIG* を外すので、作者はグローバル設定や GIT_CONFIG_* に頼らずリポジトリのローカル設定で決める
+    git(root, ['config', '--local', 'user.name', 'Test'])
+    git(root, ['config', '--local', 'user.email', 'test@example.com'])
     writeFile(root, name, `${name}\n`)
     git(root, ['add', name])
     writeFile(root, 'msg.txt', '#57 R8 の確認\n')
