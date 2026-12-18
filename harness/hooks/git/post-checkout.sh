@@ -30,9 +30,10 @@ if [ ! -f "${ROOT}/.sfk/kit/VERSION" ]; then
     main_root=$(dirname "$common_dir")
     if [ -n "$main_root" ] && [ "$main_root" != "$ROOT" ] && [ -f "${main_root}/.sfk/kit/sync/deploy.sh" ]; then
       stamp="worktree-inherited"
-      [ -f "${main_root}/.sfk/.last-deploy" ] && stamp=$(head -1 "${main_root}/.sfk/.last-deploy" 2>/dev/null || echo "worktree-inherited")
+      [ -f "${main_root}/.sfk/.last-deploy" ] && stamp=$(LC_ALL=C tr -d '\000' < "${main_root}/.sfk/.last-deploy" 2>/dev/null | head -1)
+      [ -n "$stamp" ] || stamp="worktree-inherited"
       ver="unknown"
-      [ -f "${main_root}/.sfk/.last-deploy" ] && ver=$(LC_ALL=C sed -n 's/^version=//p' "${main_root}/.sfk/.last-deploy" 2>/dev/null | LC_ALL=C head -1 | LC_ALL=C tr -d '[:space:]')
+      [ -f "${main_root}/.sfk/.last-deploy" ] && ver=$(LC_ALL=C tr -d '\000' < "${main_root}/.sfk/.last-deploy" 2>/dev/null | LC_ALL=C sed -n 's/^version=//p' | LC_ALL=C head -1 | LC_ALL=C tr -d '[:space:]')
       [ -n "$ver" ] || ver="unknown"
       bash "${main_root}/.sfk/kit/sync/deploy.sh" "${main_root}/.sfk/kit" "$ROOT" "$stamp" "$ver" </dev/null 2>/dev/null || true
     fi

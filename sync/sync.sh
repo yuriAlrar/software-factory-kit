@@ -103,7 +103,7 @@ AUTO_UPGRADE_TPL=$(cfg_get '.kit.autoUpgradeTemplates' 'false')
 DESKTOP_NOTIFY=$(cfg_get '.kit.desktopNotify' 'false')
 LAST_DEPLOY="${PROJECT_ROOT}/.sfk/.last-deploy"
 PREV_STAMP=""
-[ -f "$LAST_DEPLOY" ] && PREV_STAMP=$(head -1 "$LAST_DEPLOY" 2>/dev/null || true)
+[ -f "$LAST_DEPLOY" ] && PREV_STAMP=$(LC_ALL=C tr -d '\000' < "$LAST_DEPLOY" 2>/dev/null | head -1 || true)
 
 # ---- 版（#73）: 版の正本は版のタグ。VERSION の中身は版として使わない ----
 VERSION_TAG_RE='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
@@ -127,7 +127,7 @@ is_full_sha() {
 prev_deploy_version() {
   local stamp="$1" v=""
   [ -f "$LAST_DEPLOY" ] && [ -n "$PREV_STAMP" ] && [ "$PREV_STAMP" = "$stamp" ] || return 0
-  v=$(LC_ALL=C sed -n 's/^version=//p' "$LAST_DEPLOY" 2>/dev/null | LC_ALL=C head -1 | LC_ALL=C tr -d '[:space:]')
+  v=$(LC_ALL=C tr -d '\000' < "$LAST_DEPLOY" 2>/dev/null | LC_ALL=C sed -n 's/^version=//p' | LC_ALL=C head -1 | LC_ALL=C tr -d '[:space:]')
   is_version_tag "$v" && printf '%s' "$v"
   return 0
 }
@@ -252,7 +252,7 @@ resolve_local_version() {
 rewrite_deploy_version() {
   [ -f "$LAST_DEPLOY" ] || return 0
   local cur has=0 tmp
-  cur=$(LC_ALL=C sed -n 's/^version=//p' "$LAST_DEPLOY" 2>/dev/null | LC_ALL=C head -1)
+  cur=$(LC_ALL=C tr -d '\000' < "$LAST_DEPLOY" 2>/dev/null | LC_ALL=C sed -n 's/^version=//p' | LC_ALL=C head -1)
   [ "$cur" = "$KIT_VERSION" ] && return 0
   LC_ALL=C grep -aq '^version=' "$LAST_DEPLOY" 2>/dev/null && has=1
   tmp="${LAST_DEPLOY}.tmp.$$"
