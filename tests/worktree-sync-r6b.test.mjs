@@ -21,6 +21,7 @@ import {
   syncState,
   writeFile,
   setupWorktreeSync,
+  waitRelayBg,
 } from './helpers/worktree-sync.mjs'
 
 setupWorktreeSync()
@@ -132,6 +133,7 @@ describe('#57 R6 worktree を作った時点で 1 回だけ、PJ の写す一覧
     const relay = path.join(commonDir(wt), 'hooks/post-checkout')
     const r = spawnSync('bash', [relay, '1'.repeat(40), 'deadbeef', '1'], { cwd: wt, env: env(), encoding: 'utf8' })
     assert.equal(r.status, 0)
+    waitRelayBg(commonDir(wt)) // 中継が裏で走らせた同期が終わったあとの状態で確かめる（#100）
     assert.equal(fs.existsSync(path.join(wt, '.env')), false)
   })
 

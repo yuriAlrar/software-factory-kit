@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, it } from 'node:test'
+import { waitRelayBg } from './helpers/relay-bg.mjs'
 
 const KIT_ROOT = path.resolve(import.meta.dirname, '..')
 const tempDirs = []
@@ -200,6 +201,8 @@ describe('init / sync / sfk CLI / Worktree / Git hooks E2E', () => {
       env: cleanEnv({ SFK_OFFLINE: '1', SFK_CACHE_DIR: emptyCache }),
       stdio: 'pipe',
     })
+    // 中継が裏で走らせた同期が終わるのを待つ（後片付けの前。#100）
+    waitRelayBg(path.join(repo, '.git'))
   })
 
   it('オフラインかつキャッシュ無しでも sync.sh と AGY run-hook.sh がフェイルオープンする', () => {
