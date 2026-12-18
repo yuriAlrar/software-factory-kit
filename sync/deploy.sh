@@ -1,11 +1,13 @@
 #!/bin/bash
 # sfk 配置エンジン（キャッシュ済みのソースから導入先プロジェクトの所定フォルダへ展開）
-# 使い方: deploy.sh <source_kit_dir> <target_project_dir> <stamp>
+# 使い方: deploy.sh <source_kit_dir> <target_project_dir> <stamp> [<version>]
+#   <version>: 展開するコミットに付いた版のタグ名（例 v0.2.0）。省略のときは unknown。worktree の引き継ぎでは親の version= をそのまま写す
 set -eu
 
 SRC_DIR="${1:?source_kit_dir is required}"
 TARGET_DIR="${2:?target_project_dir is required}"
 STAMP="${3:?stamp is required}"
+KIT_VERSION_ARG="${4:-unknown}"
 
 KIT_DEST="${TARGET_DIR}/.sfk/kit"
 KIT_TMP="${TARGET_DIR}/.sfk/.kit.tmp.$$"
@@ -100,22 +102,30 @@ if [ -d "${KIT_DEST}/templates/githooks" ]; then
   done < <(find "${KIT_DEST}/templates/githooks" -maxdepth 1 -type f | sort)
 fi
 
-# 4. .worktreeinclude が Git 追跡されていない場合は自動同期で配置（追跡済みなら PJ 側を尊重）
+# git が追跡しているか（git が無い・git リポジトリでないときは追跡なし扱い）
+is_git_tracked() {
+  command -v git >/dev/null 2>&1 || return 1
+  git --literal-pathspecs -C "$TARGET_DIR" ls-files --error-unmatch -- "$1" >/dev/null 2>&1
+}
+
+# 4. .worktreeinclude が Git 追跡されていない場合は自動同期で配置（追跡済みなら PJ 側を尊重し、
+#    新しいマニフェストにも載せない。#66 R2）
 if [ -f "${KIT_DEST}/templates/claude/worktreeinclude" ]; then
-  is_tracked=0
-  if command -v git >/dev/null 2>&1 && git -C "$TARGET_DIR" ls-files --error-unmatch ".worktreeinclude" >/dev/null 2>&1; then
-    is_tracked=1
-  fi
-  if [ "$is_tracked" -eq 0 ]; then
+  if ! is_git_tracked ".worktreeinclude"; then
     deploy_file "${KIT_DEST}/templates/claude/worktreeinclude" ".worktreeinclude"
   fi
 fi
 
 # 5. 旧マニフェストに存在し新マニフェストから消えたファイルだけを安全に掃除（PJ固有ファイルには触れない）
+#    git が追跡しているファイルは PJ が管理しているものとして消さない（#66 R1）。
+#    git が無い・git リポジトリでないときは追跡なしとして従来どおり掃除する。
 if [ -f "$MANIFEST" ]; then
   while IFS= read -r old_rel; do
     [ -z "$old_rel" ] && continue
     if ! grep -Fxq "$old_rel" "$MANIFEST_NEW"; then
+      if is_git_tracked "$old_rel"; then
+        continue
+      fi
       rm -f "${TARGET_DIR}/${old_rel}"
       parent=$(dirname "${TARGET_DIR}/${old_rel}")
       while [ "$parent" != "${TARGET_DIR}" ] && [ "$parent" != "${TARGET_DIR}/.claude" ] && [ "$parent" != "${TARGET_DIR}/.claude/skills" ] && [ "$parent" != "${TARGET_DIR}/.agents" ] && [ "$parent" != "${TARGET_DIR}/.sfk" ] && [ "$parent" != "/" ]; do
@@ -129,8 +139,9 @@ fi
 mv "$MANIFEST_NEW" "$MANIFEST"
 
 # 6. 適用済みバージョン情報を記録
-kit_version="unknown"
-[ -f "${KIT_DEST}/VERSION" ] && kit_version=$(tr -d '[:space:]' < "${KIT_DEST}/VERSION")
+# 版の正本は版のタグ。VERSION の中身は版として使わない（展開済みの目印）
+kit_version="$KIT_VERSION_ARG"
+[ -n "$kit_version" ] || kit_version="unknown"
 now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 {
   printf '%s\n' "$STAMP"
