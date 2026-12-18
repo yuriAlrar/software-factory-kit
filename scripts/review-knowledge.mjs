@@ -6,6 +6,7 @@
  *
  *   node scripts/review-knowledge.mjs pull            写しを最新にする（無ければ clone）。読む前に必ず流す
  *   node scripts/review-knowledge.mjs path            写しの場所を出す
+ *   node scripts/review-knowledge.mjs item <ID>...    観点のページから `### <ID>` の項目だけを抜き出して出す（索引で選んだ項目を読む）
  *   node scripts/review-knowledge.mjs push "<理由>"   直したページを Wiki に入れる（目次を作り直してから push）
  */
 import { spawnSync } from 'node:child_process'
@@ -71,6 +72,65 @@ export function parseItems(text) {
     items.push({ id: heading[1], title })
   }
   return items
+}
+
+/** ID の表記をそろえる（`gn-001` → `GN-001`） */
+export const normalizeId = id => String(id).trim().toUpperCase()
+
+/**
+ * 観点のページから 1 項目を抜き出す。`### <ID>` の行から、次の `#`〜`###` の見出しの手前まで。
+ * コードブロック（``` か ~~~。開いたときと同じ記号で同じ長さ以上の行で閉じる）の中の `#` 行は見出しとみなさない。
+ * `####` 以下の小見出しは項目に含める。見出しの ID は索引（parseItems）と同じく大文字のものだけを項目とみなす。
+ * @param {string} text
+ * @param {string} id
+ * @returns {string | null} 見つからなければ null
+ */
+export function extractItem(text, id) {
+  const wanted = normalizeId(id)
+  const lines = text.split('\n')
+  let start = -1
+  /** 開いているコードブロックの記号（``` か ~~~ の並び）。閉じていれば null */
+  let fence = null
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index]
+    const marker = /^\s*(`{3,}|~{3,})/.exec(line)?.[1]
+    if (fence === null && marker) {
+      fence = marker
+      continue
+    }
+    if (fence !== null) {
+      // 開いたときと同じ記号で、長さが同じか長く、後ろに何も続かない行だけが閉じる
+      if (marker && marker[0] === fence[0] && marker.length >= fence.length && /^\s*[`~]+\s*$/.test(line)) fence = null
+      continue
+    }
+    if (!/^#{1,3}\s/.test(line)) continue
+    if (start >= 0) return lines.slice(start, index).join('\n').trimEnd()
+    // 見出しの ID は parseItems（索引）と同じく大文字だけを項目とみなす（引数の ID は大文字・小文字を問わない）
+    const heading = /^###\s+([A-Z]{2}-\d{3})\s*$/.exec(line)
+    if (heading && heading[1] === wanted) start = index
+  }
+  return start >= 0 ? lines.slice(start).join('\n').trimEnd() : null
+}
+
+/**
+ * 写しの観点のページから、指定した ID の項目を指定した順に抜き出す（同じ ID は 1 回だけ）。
+ * @param {string} dir
+ * @param {string[]} ids
+ * @returns {{ found: { id: string, text: string }[], missing: string[] }}
+ */
+export function extractItems(dir, ids) {
+  const pages = SECTIONS.map((section) => {
+    const file = path.join(dir, `${sectionPage(section.key)}.md`)
+    return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : ''
+  })
+  const found = []
+  const missing = []
+  for (const id of [...new Set(ids.map(normalizeId))]) {
+    const text = pages.map(page => extractItem(page, id)).find(item => item !== null)
+    if (text === undefined) missing.push(id)
+    else found.push({ id, text })
+  }
+  return { found, missing }
 }
 
 /** 項目へのリンク（Wiki のページ名とアンカー。`### PR-001` のアンカーは `#pr-001`） */
@@ -251,6 +311,21 @@ function push(localDir, message) {
   throw new Error('Wiki に push できませんでした（3 回）。少し待って push し直す。')
 }
 
+function item(localDir, ids) {
+  if (ids.length === 0) {
+    console.error('使い方: .sfk/sfk wiki item <ID>...（例: .sfk/sfk wiki item GN-001 SC-003）')
+    return 2
+  }
+  if (!fs.existsSync(localDir)) throw new Error('写しがありません。先に .sfk/sfk wiki pull する。')
+  const { found, missing } = extractItems(localDir, ids)
+  if (found.length > 0) console.log(found.map(entry => entry.text).join('\n\n'))
+  if (missing.length > 0) {
+    console.error(`[レビューのナレッジ] 見つからない ID: ${missing.join('、')}`)
+    return 1
+  }
+  return 0
+}
+
 function main(argv) {
   const [command, message] = argv
   const root = resolveProjectRoot()
@@ -268,12 +343,15 @@ function main(argv) {
     else if (command === 'path') {
       console.log(localDir)
     }
+    else if (command === 'item') {
+      return item(localDir, argv.slice(1))
+    }
     else if (command === 'push') {
       push(localDir, message)
       console.log('レビューのナレッジを Wiki に入れました。')
     }
     else {
-      console.error('使い方: .sfk/sfk wiki pull | path | push "<理由>"')
+      console.error('使い方: .sfk/sfk wiki pull | path | item <ID>... | push "<理由>"')
       return 2
     }
     return 0

@@ -526,6 +526,7 @@ sfk（software-factory-kit）補助 CLI
   spec-changes         保守する仕様書の変更一覧（## 仕様の変更点）を出力
   spec-next <名前>     保守する仕様書で次に使う要件番号を採番
   wiki pull|path|push  このリポジトリの GitHub Wiki（Review-knowledge）を操作
+  wiki item <ID>...    Wiki 写しの観点ページから `### <ID>` の項目だけを抜き出して表示
   check-commit <file>  commit-msg ポリシー判定を手動実行
   check-pr [opts]      PR ポリシー判定を手動実行
 EOF
