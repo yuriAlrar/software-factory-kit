@@ -9,7 +9,242 @@ LIB_DIR=$(cd "$(dirname "$0")" && pwd -P)
 . "$LIB_DIR/common.sh"
 
 command="${1:-}"
-printf '%s' "$command" | grep -Eq '(^|[^[:alnum:]_-])gh[[:space:]]+pr[[:space:]]+create([[:space:]]|$)' || exit 0
+re_create='(^|[^[:alnum:]_-])gh[[:space:]]+pr[[:space:]]+create([[:space:]]|$)'
+[[ $command =~ $re_create ]] || exit 0
+# 最初の gh pr create より後ろ（gh pr create 自身の引数が始まるところ）
+create_args=${command#*"${BASH_REMATCH[0]}"}
+
+# ---- gh pr create の引数を語に分ける（eval は使わない） ----
+# 引用符の外の ; | & 改行で終わる。引用符を外して連結した値を SFK_ARGV_VAL に、
+# 元の書き方（変数名のまま）を SFK_ARGV_RAW に入れる。
+# 展開するもの: $NAME / ${NAME}（引用符の外と "..." の中。値はフックの環境から）、語の先頭の ~（引用符の外）。
+# $( ) は実行せず、そのままの文字として残す。'...' の中は何も展開しない。
+# リダイレクト（< > とその行き先）は引数に入れない。
+SFK_ARGV_VAL=()
+SFK_ARGV_RAW=()
+_sfk_w_val=''
+_sfk_w_raw=''
+_sfk_w_on=0
+_sfk_w_skip=0
+_sfk_re_brace='^\$\{([A-Za-z_][A-Za-z0-9_]*)\}'
+_sfk_re_plain='^\$([A-Za-z_][A-Za-z0-9_]*)'
+
+_sfk_flush() {
+  if [ "$_sfk_w_on" = 1 ]; then
+    if [ "$_sfk_w_skip" = 1 ]; then
+      _sfk_w_skip=0
+    else
+      SFK_ARGV_VAL+=("$_sfk_w_val")
+      SFK_ARGV_RAW+=("$_sfk_w_raw")
+    fi
+  fi
+  _sfk_w_val=''
+  _sfk_w_raw=''
+  _sfk_w_on=0
+}
+
+# 長い本文でも遅くならないよう、1 文字ずつではなく「特別な文字が出るまでのまとまり」ごとに読み進める。
+# 読み残しは _sfk_s に入れて、先頭から削っていく。
+_sfk_re_urun=$'^[^ \t\n;|&<>\'"\\\\$~]+'
+_sfk_re_drun=$'^[^"\\\\$]+'
+_sfk_re_prun='^[^()]+'
+
+_sfk_add() {
+  _sfk_w_val="${_sfk_w_val}$1"
+  _sfk_w_raw="${_sfk_w_raw}$2"
+}
+
+# _sfk_s の先頭の $ を読む。$NAME / ${NAME} は展開し、$( ... ) は実行せず文字のまま足す
+_sfk_dollar() {
+  local name depth=0 chunk
+  if [[ $_sfk_s =~ $_sfk_re_brace ]] || [[ $_sfk_s =~ $_sfk_re_plain ]]; then
+    name=${BASH_REMATCH[1]}
+    _sfk_add "${!name-}" "${BASH_REMATCH[0]}"
+    _sfk_s=${_sfk_s:${#BASH_REMATCH[0]}}
+    return 0
+  fi
+  if [ "${_sfk_s:0:2}" = '$(' ]; then
+    _sfk_add '$' '$'
+    _sfk_s=${_sfk_s:1}
+    while [ -n "$_sfk_s" ]; do
+      if [[ $_sfk_s =~ $_sfk_re_prun ]]; then
+        chunk=${BASH_REMATCH[0]}
+      else
+        chunk=${_sfk_s:0:1}
+        if [ "$chunk" = '(' ]; then
+          depth=$((depth + 1))
+        else
+          depth=$((depth - 1))
+        fi
+      fi
+      _sfk_add "$chunk" "$chunk"
+      _sfk_s=${_sfk_s:${#chunk}}
+      [ "$depth" -le 0 ] && [ "$chunk" = ')' ] && break
+    done
+    return 0
+  fi
+  _sfk_add '$' '$'
+  _sfk_s=${_sfk_s:1}
+}
+
+sfk_split_args() {
+  local c nx seg
+  _sfk_s="${1:-}"
+  SFK_ARGV_VAL=()
+  SFK_ARGV_RAW=()
+  _sfk_w_val=''
+  _sfk_w_raw=''
+  _sfk_w_on=0
+  _sfk_w_skip=0
+  while [ -n "$_sfk_s" ]; do
+    if [[ $_sfk_s =~ $_sfk_re_urun ]]; then
+      _sfk_w_on=1
+      _sfk_add "${BASH_REMATCH[0]}" "${BASH_REMATCH[0]}"
+      _sfk_s=${_sfk_s:${#BASH_REMATCH[0]}}
+      continue
+    fi
+    c=${_sfk_s:0:1}
+    case "$c" in
+      ' '|$'\t')
+        _sfk_flush
+        _sfk_s=${_sfk_s:1}
+        ;;
+      ';'|'|'|'&'|$'\n')
+        break
+        ;;
+      '<'|'>')
+        _sfk_flush
+        while [ -n "$_sfk_s" ]; do
+          case "${_sfk_s:0:1}" in
+            '<'|'>'|'&') _sfk_s=${_sfk_s:1} ;;
+            *) break ;;
+          esac
+        done
+        _sfk_w_skip=1
+        ;;
+      "'")
+        _sfk_w_on=1
+        _sfk_s=${_sfk_s:1}
+        if [[ $_sfk_s == *"'"* ]]; then
+          seg=${_sfk_s%%"'"*}
+          _sfk_s=${_sfk_s:$((${#seg} + 1))}
+        else
+          seg=$_sfk_s
+          _sfk_s=''
+        fi
+        _sfk_add "$seg" "'${seg}'"
+        ;;
+      '"')
+        _sfk_w_on=1
+        _sfk_w_raw="${_sfk_w_raw}\""
+        _sfk_s=${_sfk_s:1}
+        while [ -n "$_sfk_s" ]; do
+          if [[ $_sfk_s =~ $_sfk_re_drun ]]; then
+            _sfk_add "${BASH_REMATCH[0]}" "${BASH_REMATCH[0]}"
+            _sfk_s=${_sfk_s:${#BASH_REMATCH[0]}}
+            continue
+          fi
+          c=${_sfk_s:0:1}
+          if [ "$c" = '"' ]; then
+            _sfk_w_raw="${_sfk_w_raw}\""
+            _sfk_s=${_sfk_s:1}
+            break
+          elif [ "$c" = '\' ]; then
+            nx=${_sfk_s:1:1}
+            case "$nx" in
+              '$'|'`'|'"'|'\')
+                _sfk_add "$nx" "\\${nx}"
+                _sfk_s=${_sfk_s:2}
+                ;;
+              $'\n')
+                _sfk_s=${_sfk_s:2}
+                ;;
+              *)
+                _sfk_add '\' '\'
+                _sfk_s=${_sfk_s:1}
+                ;;
+            esac
+          else
+            _sfk_dollar
+          fi
+        done
+        ;;
+      '\')
+        nx=${_sfk_s:1:1}
+        if [ -n "$nx" ] && [ "$nx" != $'\n' ]; then
+          _sfk_w_on=1
+          _sfk_add "$nx" "\\${nx}"
+        fi
+        _sfk_s=${_sfk_s:2}
+        ;;
+      '$')
+        _sfk_w_on=1
+        _sfk_dollar
+        ;;
+      '~')
+        nx=${_sfk_s:1:1}
+        if [ "$_sfk_w_on" = 0 ] && case "$nx" in ''|'/'|' '|$'\t'|';'|'|'|'&'|$'\n'|'<'|'>') true ;; *) false ;; esac; then
+          _sfk_add "${HOME:-}" '~'
+        else
+          _sfk_add '~' '~'
+        fi
+        _sfk_w_on=1
+        _sfk_s=${_sfk_s:1}
+        ;;
+    esac
+  done
+  _sfk_flush
+}
+
+# ---- オプションを読む（gh と同じく、同じオプションが重なったら後ろの値を使う） ----
+sfk_split_args "$create_args"
+head_arg=''
+base_arg=''
+body_file_set=0
+body_file=''
+body_file_raw=''
+argc=${#SFK_ARGV_VAL[@]}
+k=0
+while [ "$k" -lt "$argc" ]; do
+  w=${SFK_ARGV_VAL[$k]}
+  next_val=''
+  next_raw=''
+  if [ $((k + 1)) -lt "$argc" ]; then
+    next_val=${SFK_ARGV_VAL[$((k + 1))]}
+    next_raw=${SFK_ARGV_RAW[$((k + 1))]}
+  fi
+  case "$w" in
+    --)
+      break
+      ;;
+    --body-file=*|-F=*)
+      body_file_set=1
+      body_file=${w#*=}
+      body_file_raw=${SFK_ARGV_RAW[$k]}
+      ;;
+    --body-file|-F)
+      body_file_set=1
+      body_file=$next_val
+      body_file_raw=$next_raw
+      k=$((k + 1))
+      ;;
+    --head=*|-H=*) head_arg=${w#*=} ;;
+    --head|-H)
+      head_arg=$next_val
+      k=$((k + 1))
+      ;;
+    --base=*|-B=*) base_arg=${w#*=} ;;
+    --base|-B)
+      base_arg=$next_val
+      k=$((k + 1))
+      ;;
+    # 値を取るほかのオプション: 値の語をオプションとして読まない
+    --assignee|-a|--body|-b|--label|-l|--milestone|-m|--project|-p|--reviewer|-r|--title|-t|--template|-T|--repo|-R|--recover)
+      k=$((k + 1))
+      ;;
+  esac
+  k=$((k + 1))
+done
 
 orig_cwd="${SFK_HOOK_CWD:-${SFK_PROJECT_ROOT:-.}}"
 target_root=$(sfk_resolve_command_dir "$command" "$orig_cwd")
@@ -17,7 +252,6 @@ cd "$target_root" || exit 0
 export SFK_PROJECT_ROOT="$target_root"
 
 # --head / -H が明示されていれば最優先でブランチ名を使う（owner:branch 形式も対応）
-head_arg=$(printf '%s' "$command" | sed -nE 's/.*(^|[[:space:]])(--head|-H)[[:space:]=]+("([^"]+)"|'"'"'([^'"'"']+)'"'"'|([^[:space:];|&]+)).*/\4\5\6/p' | head -1)
 if [ -n "$head_arg" ]; then
   branch="${head_arg#*:}"
 else
@@ -27,60 +261,10 @@ fi
 issue=$(sfk_extract_issue_number "$branch")
 [ -z "$issue" ] && exit 0
 
-# 引数 $1: パスの文字列。$NAME / ${NAME} をフックの環境の値で置き換えて stdout に出す（eval は使わない）。
-# 未設定の変数は空になる（シェルと同じ）。$( ) などほかの展開は行わない。
-sfk_expand_path_vars() {
-  local s="${1:-}" out='' name
-  local re_brace='^\$\{([A-Za-z_][A-Za-z0-9_]*)\}(.*)$'
-  local re_plain='^\$([A-Za-z_][A-Za-z0-9_]*)(.*)$'
-  while [ -n "$s" ]; do
-    if [ "${s:0:1}" = '$' ]; then
-      if [[ $s =~ $re_brace ]] || [[ $s =~ $re_plain ]]; then
-        name=${BASH_REMATCH[1]}
-        out="${out}${!name-}"
-        s=${BASH_REMATCH[2]}
-        continue
-      fi
-    fi
-    out="${out}${s:0:1}"
-    s=${s:1}
-  done
-  printf '%s' "$out"
-}
-
 # 本文は、コマンドの中（--body やヒアドキュメント）か、--body-file / -F のファイルにある
 text="$command"
-# --body-file / -F は、gh pr create より後ろの最初のものを見る（前の別コマンドの -F や本文中の語を拾わない）
-re_create='(^|[^[:alnum:]_-])gh[[:space:]]+pr[[:space:]]+create(.*)$'
-re_body_file='(^|[[:space:]])(--body-file|-F)([[:space:]]+|=)("([^"]*)"|'"'"'([^'"'"']*)'"'"'|([^[:space:];|&<>()]+))'
-body_file_raw=''
-body_file=''
-if [[ $command =~ $re_create ]]; then
-  create_args=${BASH_REMATCH[2]}
-  if [[ $create_args =~ $re_body_file ]]; then
-    if [ -n "${BASH_REMATCH[5]}" ]; then
-      # "..." の中: 変数は展開し、~ は展開しない（シェルと同じ）
-      body_file_raw="\"${BASH_REMATCH[5]}\""
-      body_file=$(sfk_expand_path_vars "${BASH_REMATCH[5]}")
-    elif [ -n "${BASH_REMATCH[6]}" ]; then
-      # '...' の中: 何も展開しない（シェルと同じ）
-      body_file_raw="'${BASH_REMATCH[6]}'"
-      body_file=${BASH_REMATCH[6]}
-    else
-      # 引用符なし: 先頭の ~ / ~/ と変数を展開する
-      body_file_raw=${BASH_REMATCH[7]}
-      body_file=$body_file_raw
-      case "$body_file" in
-        "~") body_file="${HOME:-}" ;;
-        "~/"*) body_file="${HOME:-}/${body_file#\~/}" ;;
-      esac
-      body_file=$(sfk_expand_path_vars "$body_file")
-    fi
-  fi
-fi
-
 # 「-」は標準入力（ヒアドキュメントなど）なので、本文はコマンドの中にある
-if [ -n "$body_file_raw" ] && [ "$body_file" != "-" ]; then
+if [ "$body_file_set" = 1 ] && [ "$body_file" != "-" ]; then
   body_path=''
   if [ -n "$body_file" ] && [ -f "$body_file" ] && [ -r "$body_file" ]; then
     body_path="$body_file"
@@ -89,9 +273,8 @@ if [ -n "$body_file_raw" ] && [ "$body_file" != "-" ]; then
     body_path="${orig_cwd}/${body_file}"
   fi
   if [ -z "$body_path" ]; then
-    shown="$body_file_raw"
-    [ "$body_file" != "$body_file_raw" ] && shown="${body_file_raw}（展開後: ${body_file}）"
-    printf '%s' "PR の本文のファイル ${shown} を読めません。--body-file のパスにファイルがあるか確かめてから作り直す。"
+    # 展開した値（環境変数の中身）は出さず、コマンドに書かれたままのパスを示す
+    printf '%s' "PR の本文のファイル ${body_file_raw:-（空）} を読めません。--body-file のパスにファイルがあるか確かめてから作り直す。"
     exit 1
   fi
   text="$text
@@ -105,8 +288,7 @@ fi
 
 # 保守する仕様書が変わっていたら、本文に「## 仕様の変更点」が要る
 default_base=$(sfk_config_get '.git.defaultBaseBranch' 'main')
-base=$(printf '%s' "$command" | sed -nE 's/.*(--base|-B)[[:space:]=]+("([^"]+)"|'"'"'([^'"'"']+)'"'"'|([^[:space:];|&]+)).*/\3\4\5/p' | head -1)
-base=${base:-$default_base}
+base=${base_arg:-$default_base}
 
 sfk_ensure_node || exit 0
 specs_script="${SFK_KIT_DIR}/scripts/policy/specs.mjs"

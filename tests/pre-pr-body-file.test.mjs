@@ -87,6 +87,9 @@ describe('#63 R1: --body-file のパスの $VAR / ${VAR} / ~ を展開して本�
     `${PR} --body-file "$SFK_TEST_BODY_DIR/pr-body.md"`,
     `${PR} --body-file ~/pr-body.md`,
     `${PR} --body-file "${tmp}/pr-body.md"`,
+    // 引用符の直後に文字が続く形（引用符を外して連結する）
+    `${PR} --body-file "$TMPDIR"/pr-body.md`,
+    `${PR} --body-file '${tmp}'/"pr-body.md"`,
   ]
 
   it('#63 R1: 展開した先の本文に issue: #N があれば、Claude Code の pre-bash が通す', () => {
@@ -103,6 +106,23 @@ describe('#63 R1: --body-file のパスの $VAR / ${VAR} / ~ を展開して本�
     assert.equal(res.decision, 'deny')
     assert.match(res.reason, /issue #63 を指していません/)
     assert.doesNotMatch(res.reason, /読めません/)
+  })
+
+  it('#63 R1: --body-file を 2 回書いたときは gh と同じく後ろのファイルで判定する', () => {
+    const later = claude(`${PR} --body-file "$TMPDIR/pr-body.md" --body-file "$TMPDIR/wrong-body.md"`)
+    assert.equal(later.decision, 'deny')
+    assert.match(later.reason, /issue #63 を指していません/)
+    assert.equal(claude(`${PR} -F "$TMPDIR/wrong-body.md" --body-file=$TMPDIR/pr-body.md`).decision, 'allow')
+  })
+
+  it('#63 R1: 引用符の中の本文にある --body-file・-F の語は、オプションとして読まない', () => {
+    const cases = [
+      `${PR} --body "issue: #63 --body-file の扱いを直す"`,
+      `${PR} --body 'issue: #63 -F x と --body-file=y'`,
+      `${PR} --body "$(cat <<'EOF'\nissue: #63\ngrep -F でも拾う\n--body-file も書ける\nEOF\n)"`,
+      `${PR} -t "-F は使わない" --body "issue: #63"`,
+    ]
+    for (const c of cases) assert.deepEqual(claude(c), { decision: 'allow', reason: '' }, c)
   })
 
   it('#63 R1: パスを eval しない（$( ) は実行されず、そのパスは読めないとして止める）', () => {
@@ -129,8 +149,24 @@ describe('#63 R2: --body-file のファイルを開けないときは「読め�
       assert.match(res.reason, /本文のファイル .* を読めません/, c)
       assert.doesNotMatch(res.reason, /issue #63 を指していません/, c)
     }
-    // 展開後のパスも示す
-    assert.match(claude(missing[0]).reason, new RegExp(`${tmp.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/no-such-body\\.md`))
+    // コマンドに書かれたままのパス（変数名）を示す
+    assert.match(claude(missing[0]).reason, /\$TMPDIR\/no-such-body\.md/)
+  })
+
+  it('#63 R2: 拒否理由に、展開した環境変数の値を出さない', () => {
+    const c = `${PR} --body-file "$SFK_TEST_SECRET_63/pr-body.md"`
+    const secret = 'ghp_sfk_test_secret_value_63'
+    const out = execFileSync('bash', [DISPATCH, 'claude', 'pre-bash'], {
+      cwd: repo,
+      env: cleanEnv({ SFK_PROJECT_ROOT: repo, CLAUDE_PROJECT_DIR: repo, ...hookEnv, SFK_TEST_SECRET_63: secret }),
+      input: JSON.stringify({ tool_input: { command: c } }),
+      encoding: 'utf8',
+    })
+    const h = JSON.parse(out).hookSpecificOutput
+    assert.equal(h.permissionDecision, 'deny')
+    assert.match(h.permissionDecisionReason, /読めません/)
+    assert.match(h.permissionDecisionReason, /\$SFK_TEST_SECRET_63/)
+    assert.doesNotMatch(out, new RegExp(secret))
   })
 
   it('#63 R2: --body-file - （標準入力）や、gh pr create より前の別コマンドの -F は「読めない」にしない', () => {
