@@ -170,13 +170,16 @@ kill_tree() {
 ls_remote_tags() {
   local out pid wd rc
   out=$(mktemp "${TMPDIR:-/tmp}/sfk-tags.XXXXXX" 2>/dev/null) || return 1
-  ( GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=/bin/true GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=http.lowSpeedLimit GIT_CONFIG_VALUE_0=1000 GIT_CONFIG_KEY_1=http.lowSpeedTime GIT_CONFIG_VALUE_1=5 exec git ls-remote --tags "https://github.com/${REPO}.git" ) > "$out" 2>/dev/null </dev/null &
+  ( GIT_TERMINAL_PROMPT=0 exec git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=5 ls-remote --tags "https://github.com/${REPO}.git" ) > "$out" 2>/dev/null </dev/null &
   pid=$!
+  # sleep が小数を受け付けない環境では 1 秒刻みにする（打ち切りを 5 秒より早めない）
+  local step=0.2 ticks=25
+  sleep 0.01 2>/dev/null || { step=1; ticks=5; }
   (
     i=0
-    while [ "$i" -lt 25 ]; do
+    while [ "$i" -lt "$ticks" ]; do
       kill -0 "$pid" 2>/dev/null || exit 0
-      sleep 0.2
+      sleep "$step"
       i=$((i + 1))
     done
     kill_tree "$pid"

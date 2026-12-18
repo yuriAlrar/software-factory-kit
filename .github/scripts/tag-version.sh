@@ -85,8 +85,8 @@ sfk_judge_bump() {
   # ラベルは完全一致で見る。第 2 欄が JSON の配列（["a","b"]）なら jq で配列のまま照合し、そうでなければカンマ区切りを分けて照合する
   local has_minor=0 has_patch=0
   if [ "${labels:0:1}" = "[" ]; then
-    printf '%s' "$labels" | jq -e --arg l "$SFK_LABEL_MINOR" 'index($l) != null' >/dev/null 2>&1 && has_minor=1
-    printf '%s' "$labels" | jq -e --arg l "$SFK_LABEL_PATCH" 'index($l) != null' >/dev/null 2>&1 && has_patch=1
+    printf '%s' "$labels" | jq -e --arg l "$SFK_LABEL_MINOR" 'any(.[]; . == $l)' >/dev/null 2>&1 && has_minor=1
+    printf '%s' "$labels" | jq -e --arg l "$SFK_LABEL_PATCH" 'any(.[]; . == $l)' >/dev/null 2>&1 && has_patch=1
   else
     local one
     while IFS= read -r one; do

@@ -26,31 +26,42 @@ function setup() {
 }
 
 describe('#73 R11 版のタグの取得が止まったとき', { concurrency: 3 }, () => {
-  it('#73 R11 X01 取得が 60 秒眠るなら、打ち切りで止められ（眠り切らない）、unknown のまま同期は成功する', async () => {
-    const { net, cache, repo } = setup()
-    net.tags([['v0.3.1', C]])
-    net.tagsSleep(60)
-    const r = await syncRemoteAsync(repo, net, cache)
-    assert.equal(r.status, 0, r.stdout + r.stderr)
-    assert.ok(net.started(), '偽 git が呼ばれた')
-    assert.equal(net.done(), false, '偽 git は眠り切る前に止められた（打ち切りで戻った）')
-    assert.ok(r.elapsed < 45000, `60 秒の眠りを待っていない（${r.elapsed}ms）`)
-    assert.equal(versionLine(repo), 'unknown')
-    assert.match(lastDeploy(repo).split('\n')[0], /^acme\/kit-fixture@main@c{12}$/, '展開は行われた')
+  /** 止まる同期と「待ちの無い同期」を同じ負荷の下で同時に流し、所要の差で 5 秒の打ち切りを見る */
+  async function stalledVsFree(stalled) {
+    const free = setup()
+    free.net.tags([['v0.3.1', C]])
+    try {
+      const [rs, rf] = await Promise.all([syncRemoteAsync(stalled.repo, stalled.net, stalled.cache), syncRemoteAsync(free.repo, free.net, free.cache)])
+      assert.equal(rs.status, 0, rs.stdout + rs.stderr)
+      assert.equal(rf.status, 0, rf.stdout + rf.stderr)
+      assert.ok(stalled.net.started(), '偽 git が呼ばれた')
+      assert.equal(stalled.net.sleeperAlive(), false, '眠っていた偽 git は打ち切りで止められた（60 秒眠り切るまで残っていない）')
+      // 打ち切りは 5 秒。待ちの無い同期との差は 5 秒 + 余裕（9 秒未満）。30 秒に退行すれば超える
+      assert.ok(rs.elapsed < rf.elapsed + 9000, `止まる側 ${rs.elapsed}ms / 待ちの無い側 ${rf.elapsed}ms`)
+      return { rs, rf }
+    } finally {
+      stalled.net.killSleeper()
+    }
+  }
+
+  it('#73 R11 X01 取得が 60 秒眠るなら、打ち切りで戻り（待ちの無い同期との差が 5 秒 + 余裕）、unknown のまま同期は成功する', async () => {
+    const s = setup()
+    s.net.tags([['v0.3.1', C]])
+    s.net.tagsSleep(60)
+    await stalledVsFree(s)
+    assert.equal(versionLine(s.repo), 'unknown')
+    assert.match(lastDeploy(s.repo).split('\n')[0], /^acme\/kit-fixture@main@c{12}$/, '展開は行われた')
   })
 
   it('#73 R11 X02 取得が止まっても、同じコミットの前の結果があればそれを使う', async () => {
-    const { net, cache, repo } = setup()
-    net.tags([['v0.3.1', C]])
-    assert.equal((await syncRemoteAsync(repo, net, cache)).status, 0)
-    assert.equal(versionLine(repo), 'v0.3.1')
-    seedCache(cache, kit, { sha: C, fetchedAt: 0 })
-    net.tagsSleep(60)
-    const r = await syncRemoteAsync(repo, net, cache)
-    assert.equal(r.status, 0, r.stdout + r.stderr)
-    assert.equal(net.done(), false, '打ち切りで戻った')
-    assert.ok(r.elapsed < 45000, `${r.elapsed}ms`)
-    assert.equal(versionLine(repo), 'v0.3.1')
+    const s = setup()
+    s.net.tags([['v0.3.1', C]])
+    assert.equal((await syncRemoteAsync(s.repo, s.net, s.cache)).status, 0)
+    assert.equal(versionLine(s.repo), 'v0.3.1')
+    seedCache(s.cache, kit, { sha: C, fetchedAt: 0 })
+    s.net.tagsSleep(60)
+    await stalledVsFree(s)
+    assert.equal(versionLine(s.repo), 'v0.3.1')
   })
 
   it('#73 R11 X03 取得がすぐ失敗するときは、5 秒の打ち切りを待たずに終わる', async () => {
@@ -63,7 +74,6 @@ describe('#73 R11 版のタグの取得が止まったとき', { concurrency: 3 
     assert.equal(rf.status, 0, rf.stdout + rf.stderr)
     assert.equal(ro.status, 0, ro.stdout + ro.stderr)
     assert.ok(fail.net.exitMs() !== null, '偽 git は自分で失敗終了した（打ち切りで止められていない）')
-    assert.equal(fail.net.done(), false)
     assert.equal(versionLine(fail.repo), 'unknown')
     assert.equal(versionLine(ok.repo), 'v0.3.1')
     assert.ok(rf.elapsed < ro.elapsed + 4000, `失敗: ${rf.elapsed}ms / 成功: ${ro.elapsed}ms`)

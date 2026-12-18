@@ -85,16 +85,28 @@ exit 22
 `
 const FAKE_GIT = `#!/bin/bash
 D="$FAKE_NET_DIR"
-if [ "$1" = "ls-remote" ]; then
-  printf 'ls-remote %s\\n' "$*" >> "$D/calls.log"
-  case "$*" in
+args=("$@")
+i=0
+cfg=()
+# 先頭の「-c <名前=値>」は読み飛ばしてサブコマンドを判定する（値は記録する）
+while [ "\${args[$i]:-}" = "-c" ]; do cfg+=("\${args[$((i+1))]:-}"); i=$((i+2)); done
+sub="\${args[$i]:-}"
+if [ "$sub" = "ls-remote" ]; then
+  rest="\${args[*]:$i}"
+  printf 'ls-remote %s\\n' "$rest" >> "$D/calls.log"
+  case "$rest" in
     *--tags*)
       printf 'ls-remote-tags\\n' >> "$D/calls.log"
       printf 'env GIT_TERMINAL_PROMPT=%s\\n' "\${GIT_TERMINAL_PROMPT-<unset>}" >> "$D/calls.log"
+      for c in "\${cfg[@]}"; do printf 'gitc %s\\n' "$c" >> "$D/calls.log"; done
+      n=0; while [ "$n" -lt "\${GIT_CONFIG_COUNT:-0}" ]; do
+        k="GIT_CONFIG_KEY_$n"; v="GIT_CONFIG_VALUE_$n"
+        printf 'gitc %s=%s\\n' "\${!k}" "\${!v}" >> "$D/calls.log"; n=$((n+1))
+      done
       if [ -e "$D/tags_sleep" ]; then
-        : > "$D/tags_started"
-        sleep "$(cat "$D/tags_sleep")" >/dev/null 2>&1 </dev/null
-        : > "$D/tags_done"
+        # 眠りは exec する（親を止めれば止まる）。印は pid だけ: 打ち切りで止められたなら、あとでこの pid が無い
+        echo $$ > "$D/tags_pid"
+        exec sleep "$(cat "$D/tags_sleep")" >/dev/null 2>&1 </dev/null
       fi
       if [ -e "$D/tags_fail" ]; then
         "$NODE_BIN" -e 'console.log(Date.now())' > "$D/tags_exit_ms"
@@ -161,9 +173,27 @@ export function makeNet() {
     calls: () => fs.readFileSync(path.join(dir, 'calls.log'), 'utf8').split('\n').filter(Boolean),
     tagCalls: () => net.calls().filter((c) => c === 'ls-remote-tags').length,
     reset: () => w('calls.log', ''),
-    // 眠る偽 git の印: 始まった / 最後まで眠り切った（打ち切られたなら無い）
-    started: () => fs.existsSync(path.join(dir, 'tags_started')),
-    done: () => fs.existsSync(path.join(dir, 'tags_done')),
+    // 眠る偽 git の印: 始まった（pid が残る）
+    started: () => fs.existsSync(path.join(dir, 'tags_pid')),
+    // 眠る偽 git（exec した sleep）がまだ生きているか。打ち切りで止められたなら false
+    sleeperAlive() {
+      const f = path.join(dir, 'tags_pid')
+      if (!fs.existsSync(f)) return false
+      try {
+        process.kill(Number(fs.readFileSync(f, 'utf8')), 0)
+        return true
+      } catch (e) {
+        return e.code === 'EPERM'
+      }
+    },
+    killSleeper() {
+      try {
+        process.kill(Number(fs.readFileSync(path.join(dir, 'tags_pid'), 'utf8')), 'SIGKILL')
+      } catch {
+        /* もう無い */
+      }
+    },
+    gitConfigs: () => net.calls().filter((c) => c.startsWith('gitc ')).map((c) => c.slice(5)),
     // 即失敗する偽 git が終わった時刻（ミリ秒）。無ければ null
     exitMs: () => (fs.existsSync(path.join(dir, 'tags_exit_ms')) ? Number(fs.readFileSync(path.join(dir, 'tags_exit_ms'), 'utf8')) : null),
   }

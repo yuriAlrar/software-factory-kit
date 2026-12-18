@@ -94,6 +94,16 @@ describe('#73 R6 版のタグの取得は認証を聞かない', { concurrency: 
   })
 })
 
+describe('#73 R6 版のタグの取得は低速で長く待たない', { concurrency: 2 }, () => {
+  it('#73 R6 M25 git ls-remote --tags に http.lowSpeedLimit・http.lowSpeedTime が渡る（-c でも GIT_CONFIG_* でもよい）', async () => {
+    const { net, cache, repo } = setup({ tags: [['v0.3.1', C]] })
+    const r = await syncRemoteAsync(repo, net, cache)
+    assert.equal(r.status, 0, r.stdout + r.stderr)
+    const keys = net.gitConfigs().map((c) => c.split('=')[0])
+    assert.ok(keys.includes('http.lowSpeedLimit') && keys.includes('http.lowSpeedTime'), net.calls().join('\n'))
+  })
+})
+
 describe('#73 R6・R11 取れなかったとき', { concurrency: 2 }, () => {
   it('#73 R6 M12 タグの一覧を取れない・同じコミットの前の結果がある → 前の結果', async () => {
     const { net, cache, repo } = setup({ tags: [['v0.3.1', C]] })
