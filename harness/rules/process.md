@@ -19,6 +19,9 @@
   git fetch origin && git switch -c feature/issue<N> --no-track <git.branchFrom> && git branch --show-current
   ```
 - PR の本文には `issue: #N` の行を書きます。`git.releaseBranches`（`main`・`staging` 等）には直接コミットしません。
+  - 宛先がリポジトリのデフォルトブランチ（多くは `main`）の PR では、マージで issue が閉じるよう `Closes #N` の行も書きます（`issue: #N` だけでは閉じません）。1 つの issue を複数の PR に分けていて、まだ閉じたくないときは代わりに `Refs #N` と書きます。
+  - 宛先がデフォルトブランチでない PR（`staging` 宛て、積み重ねた `feature/issue<M>` 宛てなど）には `Closes` を書きません（効かないため。閉じるのはリリース PR 側）。
+  - CI の `policy` ジョブは、デフォルトブランチ宛ての PR に `Closes #N` も `Refs #N` も無いと警告を出します。リポジトリ設定で issue の自動クローズを切っていると、`Closes #N` を書いても閉じません。
   - 設定や資料の小さな直しで issue が要らないときだけ、コミットメッセージに `No-Issue: <理由>` の行を書きます。
 - コミットは、ひとまとまりの作業が終わり、最終確認（下の手順 6）が通った時点で行います。ユーザーに確認しなくてよい。
   - 1 コミットに 1 つのまとまりだけを入れ、関係ない変更を混ぜません。

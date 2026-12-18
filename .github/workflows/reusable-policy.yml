@@ -74,6 +74,7 @@ jobs:
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           # Re-run 時も最新の PR 本文で判定するため GitHub API から実行時点の本文を取得する（#22）
           if [ -n "${PR_NUMBER:-}" ] && gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" --jq '.body // ""' > "$RUNNER_TEMP/pr-body.md" 2>/dev/null; then
@@ -86,4 +87,5 @@ jobs:
             --head-ref "$HEAD_REF" \
             --base "$BASE_SHA" \
             --head "$HEAD_SHA" \
-            --body-file "$RUNNER_TEMP/pr-body.md"
+            --body-file "$RUNNER_TEMP/pr-body.md" \
+            --default-branch "$DEFAULT_BRANCH"
