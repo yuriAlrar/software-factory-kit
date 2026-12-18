@@ -7,7 +7,9 @@ description: 振り返りで見つけた担当エージェント・ハーネス�
 
 今の作業（このセッションで進めた issue）を振り返り、**担当エージェント・ハーネス・フック・同期・補助 CLI の改善点や不具合（セルフフィードバック）**を issue に積む。直すのは後の対応で行い、ここでは直さない。
 
-同じ改善要望・不具合がどのプロジェクトで何度起きているかは、優先度を決める大事な材料になる。だから、似た issue があれば新しく立てずに、発生元プロジェクト名付きで発生の記録をコメントでつなぐ。
+同じ改善要望・不具合が何度起きているかは、優先度を決める大事な材料になる。だから、似た issue があれば新しく立てずに、発生の記録をコメントでつなぐ。
+
+**sfk は公開リポジトリ**。sfk（`kit.feedbackRepo`）に書く題・本文・コメントには、導入先プロジェクトを特定できる情報を書かない（下の「sfk に書かないこと」）。
 
 ## 登録先リポジトリの決め方
 
@@ -17,6 +19,20 @@ description: 振り返りで見つけた担当エージェント・ハーネス�
   現在のプロジェクトリポジトリの issue（`--repo` なし、ラベル `harness`）に積む。
 
 迷ったら `sfk` 側（`kit.feedbackRepo`）に積む。
+
+## sfk に書かないこと
+
+sfk（`kit.feedbackRepo`）へ書く題・本文・コメントでは、次を書かない。発生元は「導入先PJ」と書く（sfk 本体の開発中に起きたものだけ「sfk」と書く）。
+
+- 導入先プロジェクトの名前（`.sfk/config.json` の `project.name`、ディレクトリ名、略称）
+- 導入先のリポジトリのオーナー名・リポジトリ名・URL
+- 導入先の issue・PR の番号（sfk に書くと sfk の別の issue へのリンクになる）
+- 導入先のファイルパス・画面名・業務用語・顧客名・ドメイン
+- ユーザーの名前・メールアドレス・秘密の値・長いログ
+
+起きたことは「設定 `git.defaultBaseBranch` が `staging` の構成で」「Nuxt のモノレポで」のように、sfk の設定や一般的な技術の言葉に置き換えて書く。
+
+当該 PJ のリポジトリに積む例外のときは、この制限はかからない。
 
 ## 1. 材料を集める
 
@@ -43,12 +59,10 @@ description: 振り返りで見つけた担当エージェント・ハーネス�
 
 ## 3. 似た issue を探す
 
-まず登録先リポジトリと現在のプロジェクト名を確認する。
+まず登録先リポジトリを確認する。
 
 ```bash
 FEEDBACK_REPO=$(jq -r '.kit.feedbackRepo // .kit.repo // "yuriAlrar/software-factory-kit"' .sfk/config.json 2>/dev/null || echo "yuriAlrar/software-factory-kit")
-PROJECT_NAME=$(jq -r '.project.name // ""' .sfk/config.json 2>/dev/null)
-[ -z "$PROJECT_NAME" ] && PROJECT_NAME=$(basename "$(git rev-parse --show-toplevel 2>/dev/null || pwd)")
 ```
 
 改善点ごとに、言葉を 2〜3 個選んで探す（開いているもの・閉じたものの両方）。
@@ -72,12 +86,13 @@ gh issue list --repo "$FEEDBACK_REPO" --state all --search "<言葉> in:title,bo
 発生の記録のコメント（`gh issue comment --repo "$FEEDBACK_REPO" <番号> --body-file "$TMPDIR/harness-comment.md"`）:
 
 ```markdown
-発生: YYYY-MM-DD（PJ: <PROJECT_NAME> / 作業: #<作業の issue> / PR: #<PR>（あれば））
+発生: YYYY-MM-DD（導入先PJ）
+- 構成: <関係する sfk の設定や技術スタックを一般的な言葉で（あれば）>
 - 何が起きたか: <事実を 1〜2 行>
 - 影響: <手戻りの大きさ・ユーザーの手間>
 ```
 
-新しい issue（`gh issue create --repo "$FEEDBACK_REPO" --title "ハーネス: <直すことを 1 行で>" --body-file "$TMPDIR/harness-issue.md"`。ラベル `harness` / `bug` が存在すれば付与）:
+新しい issue（`gh issue create --repo "$FEEDBACK_REPO" --title "ハーネス: <直すことを 1 行で>" --body-file "$TMPDIR/harness-issue.md"`。ラベル `harness` / `bug` が存在すれば付与）。見出しは sfk の雛形 `.github/ISSUE_TEMPLATE/harness.yml`（ハーネスの改善・不具合）とそろえる:
 
 ```markdown
 ## 目的
@@ -98,11 +113,32 @@ gh issue list --repo "$FEEDBACK_REPO" --state all --search "<言葉> in:title,bo
 
 ## 発生の記録
 
-- YYYY-MM-DD（PJ: <PROJECT_NAME> / 作業: #<作業の issue> / PR: #<PR>）: <何が起きたか 1 行>
+- YYYY-MM-DD（導入先PJ）: <何が起きたか 1 行>
 ```
 
 - 1 つの issue に 1 つの改善点。まとめて 1 つにしない。
-- ユーザーの名前・メールアドレス・秘密の値・顧客固有の機密情報・長いログ貼り付けを書かない（**`software-factory-kit` は公開リポジトリ**であるため、PJ 内部の機密・顧客名・URL・認証情報が絶対に混入しないよう必ず抽象化する）。
+- 上の「sfk に書かないこと」を守る。
+
+### 投稿の前に検査する
+
+sfk に投稿する前に、題と本文のファイルを次で検査する。何か出たら、その語を書き換えてから投稿する（何も出なければ投稿してよい）。
+
+```bash
+CURRENT_REPO=$(gh repo view --json nameWithOwner --jq .nameWithOwner 2>/dev/null)
+if [ "$CURRENT_REPO" != "$FEEDBACK_REPO" ]; then
+  for word in "$(jq -r '.project.name // empty' .sfk/config.json 2>/dev/null)" \
+              "$(basename "$(git rev-parse --show-toplevel)")" \
+              "${CURRENT_REPO#*/}" \
+              "$([ "${CURRENT_REPO%%/*}" != "${FEEDBACK_REPO%%/*}" ] && echo "${CURRENT_REPO%%/*}")" \
+              "$(git remote get-url origin 2>/dev/null)"; do
+    [ -n "$word" ] && grep -n -i -F -- "$word" "$TMPDIR/harness-issue.md" "$TMPDIR/harness-comment.md" 2>/dev/null
+  done
+  grep -n -E '#[0-9]+' "$TMPDIR/harness-issue.md" "$TMPDIR/harness-comment.md" 2>/dev/null
+fi
+```
+
+- 最後の `grep` は `#<番号>` を全部出す。sfk の issue を指す番号だけが残っていることを目で確かめる（導入先の issue・PR の番号は消す）。
+- 題も同じ語を含んでいないか確かめる。
 
 ## 5. 報告する
 
