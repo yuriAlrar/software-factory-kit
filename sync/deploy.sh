@@ -1,11 +1,13 @@
 #!/bin/bash
 # sfk 配置エンジン（キャッシュ済みのソースから導入先プロジェクトの所定フォルダへ展開）
-# 使い方: deploy.sh <source_kit_dir> <target_project_dir> <stamp>
+# 使い方: deploy.sh <source_kit_dir> <target_project_dir> <stamp> [<version>]
+#   <version>: 展開するコミットに付いた版のタグ名（例 v0.2.0）。省略のときは unknown。worktree の引き継ぎでは親の version= をそのまま写す
 set -eu
 
 SRC_DIR="${1:?source_kit_dir is required}"
 TARGET_DIR="${2:?target_project_dir is required}"
 STAMP="${3:?stamp is required}"
+KIT_VERSION_ARG="${4:-unknown}"
 
 KIT_DEST="${TARGET_DIR}/.sfk/kit"
 KIT_TMP="${TARGET_DIR}/.sfk/.kit.tmp.$$"
@@ -137,8 +139,9 @@ fi
 mv "$MANIFEST_NEW" "$MANIFEST"
 
 # 6. 適用済みバージョン情報を記録
-kit_version="unknown"
-[ -f "${KIT_DEST}/VERSION" ] && kit_version=$(tr -d '[:space:]' < "${KIT_DEST}/VERSION")
+# 版の正本は版のタグ。VERSION の中身は版として使わない（展開済みの目印）
+kit_version="$KIT_VERSION_ARG"
+[ -n "$kit_version" ] || kit_version="unknown"
 now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 {
   printf '%s\n' "$STAMP"

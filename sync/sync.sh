@@ -103,7 +103,170 @@ AUTO_UPGRADE_TPL=$(cfg_get '.kit.autoUpgradeTemplates' 'false')
 DESKTOP_NOTIFY=$(cfg_get '.kit.desktopNotify' 'false')
 LAST_DEPLOY="${PROJECT_ROOT}/.sfk/.last-deploy"
 PREV_STAMP=""
-[ -f "$LAST_DEPLOY" ] && PREV_STAMP=$(head -1 "$LAST_DEPLOY" 2>/dev/null || true)
+[ -f "$LAST_DEPLOY" ] && PREV_STAMP=$(LC_ALL=C tr -d '\000' < "$LAST_DEPLOY" 2>/dev/null | head -1 || true)
+
+# ---- 版（#73）: 版の正本は版のタグ。VERSION の中身は版として使わない ----
+VERSION_TAG_RE='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+KIT_VERSION="unknown"
+
+is_version_tag() {
+  printf '%s\n' "${1:-}" | grep -Eq "$VERSION_TAG_RE"
+}
+
+# 標準入力のタグ名（1 行 1 つ）から、版のタグのうち最大のものを出す（無ければ空）
+max_version_tag() {
+  grep -E "$VERSION_TAG_RE" | sort -t. -k1.2,1n -k2,2n -k3,3n | tail -1
+}
+
+# コミットの全桁（SHA-1 は 40 桁・SHA-256 は 64 桁）か
+is_full_sha() {
+  printf '%s\n' "${1:-}" | grep -Eq '^([0-9a-fA-F]{40}|[0-9a-fA-F]{64})$'
+}
+
+# 前の同期の .last-deploy の version=（版のタグの形のときだけ。同じスタンプのときだけ使う）
+prev_deploy_version() {
+  local stamp="$1" v=""
+  [ -f "$LAST_DEPLOY" ] && [ -n "$PREV_STAMP" ] && [ "$PREV_STAMP" = "$stamp" ] || return 0
+  v=$(LC_ALL=C tr -d '\000' < "$LAST_DEPLOY" 2>/dev/null | LC_ALL=C sed -n 's/^version=//p' | LC_ALL=C head -1 | LC_ALL=C tr -d '[:space:]')
+  is_version_tag "$v" && printf '%s' "$v"
+  return 0
+}
+
+# 同じコミットについて前に調べた結果（キャッシュの .version: 「<コミット> <版>」の行）
+cached_version_for() {
+  local sha="$1" file="${CACHE_SLOT:-}/.version" v=""
+  [ -n "${CACHE_SLOT:-}" ] && [ -f "$file" ] || return 0
+  v=$(awk -v s="$sha" '$1 == s {r = $2} END {print r}' "$file" 2>/dev/null)
+  if [ "$v" = "unknown" ] || is_version_tag "$v"; then
+    printf '%s' "$v"
+  fi
+  return 0
+}
+
+store_cached_version() {
+  local sha="$1" ver="$2" file="${CACHE_SLOT:-}/.version" tmp
+  [ -n "${CACHE_SLOT:-}" ] || return 0
+  mkdir -p "$CACHE_SLOT" 2>/dev/null || return 0
+  tmp="${file}.tmp.$$"
+  {
+    [ -f "$file" ] && awk -v s="$sha" '$1 != s' "$file" 2>/dev/null | tail -49
+    printf '%s %s\n' "$sha" "$ver"
+  } > "$tmp" 2>/dev/null && mv "$tmp" "$file" 2>/dev/null || rm -f "$tmp" 2>/dev/null
+  return 0
+}
+
+# 子プロセス（git-remote-https など）ごと止める
+kill_tree() {
+  local pid="$1" child
+  for child in $(pgrep -P "$pid" 2>/dev/null); do
+    kill_tree "$child"
+  done
+  kill "$pid" 2>/dev/null
+  return 0
+}
+
+# 5 秒までで git ls-remote を流す（標準出力に結果を出す。時間切れ・失敗は 1）。
+# 認証は聞かない（GIT_TERMINAL_PROMPT=0）。時間切れのときは git の子プロセスごと止め、待ちの sleep も残さない。
+ls_remote_tags() {
+  local out pid wd rc
+  out=$(mktemp "${TMPDIR:-/tmp}/sfk-tags.XXXXXX" 2>/dev/null) || return 1
+  ( GIT_TERMINAL_PROMPT=0 exec git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=5 ls-remote --tags "https://github.com/${REPO}.git" ) > "$out" 2>/dev/null </dev/null &
+  pid=$!
+  # sleep が小数を受け付けない環境では 1 秒刻みにする（打ち切りを 5 秒より早めない）
+  local step=0.2 ticks=25
+  sleep 0.01 2>/dev/null || { step=1; ticks=5; }
+  (
+    i=0
+    while [ "$i" -lt "$ticks" ]; do
+      kill -0 "$pid" 2>/dev/null || exit 0
+      sleep "$step"
+      i=$((i + 1))
+    done
+    kill_tree "$pid"
+  ) >/dev/null 2>&1 </dev/null &
+  wd=$!
+  wait "$pid" 2>/dev/null
+  rc=$?
+  wait "$wd" 2>/dev/null
+  [ "$rc" -eq 0 ] && cat "$out"
+  rm -f "$out"
+  [ "$rc" -eq 0 ]
+}
+
+# git ls-remote --tags の出力（標準入力）から、コミット $1 を指すタグ名を出す。
+# 注釈付きタグは「refs/tags/<名前>^{}」の行のコミットを指すものとし、その行が無いタグは自分の行のコミットを指すものとする。
+tags_pointing_at() {
+  awk -F'\t' -v want="$1" '
+    BEGIN { want = tolower(want) }
+    $2 !~ /^refs\/tags\// { next }
+    {
+      n = substr($2, 11)
+      if (n ~ /\^\{\}$/) { sub(/\^\{\}$/, "", n); sha[n] = tolower($1); peeled[n] = 1 }
+      else if (!(n in peeled)) sha[n] = tolower($1)
+    }
+    END { for (n in sha) if (sha[n] == want) print n }
+  '
+}
+
+# 取得元から展開するコミットの版を決めて KIT_VERSION に入れる。
+#   $1=スタンプ  $2=コミット（全桁でなければ unknown）  $3=1 ならネットワークに出たので版のタグを調べる
+# 取れなかったとき・調べなかったときは、同じコミットについて前に調べた結果。それも無ければ unknown。
+resolve_remote_version() {
+  local stamp="$1" sha="$2" online="$3" listing names found="" got=0 v=""
+  KIT_VERSION="unknown"
+  is_full_sha "$sha" || return 0
+  if [ "$online" = "1" ] && command -v git >/dev/null 2>&1; then
+    if listing=$(ls_remote_tags); then
+      got=1
+      names=$(printf '%s\n' "$listing" | tags_pointing_at "$sha")
+      found=$(printf '%s\n' "$names" | max_version_tag)
+    fi
+  fi
+  if [ "$got" -eq 1 ]; then
+    KIT_VERSION="${found:-unknown}"
+    store_cached_version "$sha" "$KIT_VERSION"
+    return 0
+  fi
+  v=$(cached_version_for "$sha")
+  [ -n "$v" ] || v=$(prev_deploy_version "$stamp")
+  KIT_VERSION="${v:-unknown}"
+  return 0
+}
+
+# SFK_LOCAL_SOURCE（開発・テスト用）: その git リポジトリの HEAD を指す版のタグ
+resolve_local_version() {
+  local found="" top="" dir=""
+  if command -v git >/dev/null 2>&1; then
+    # そのディレクトリ自身がリポジトリの最上位のときだけ見る（親のリポジトリのタグを拾わない）
+    dir=$(cd "$1" 2>/dev/null && pwd -P) || dir=""
+    top=$(git -C "$1" rev-parse --show-toplevel 2>/dev/null) && top=$(cd "$top" 2>/dev/null && pwd -P) || top=""
+    if [ -n "$dir" ] && [ "$dir" = "$top" ]; then
+      found=$(git -C "$1" tag --points-at HEAD 2>/dev/null | max_version_tag || true)
+    fi
+  fi
+  KIT_VERSION="${found:-unknown}"
+  return 0
+}
+
+# 同じコミットのまま版だけ変わったとき、.last-deploy の version= の行だけを書き換える（ほかの行は変えない）
+rewrite_deploy_version() {
+  [ -f "$LAST_DEPLOY" ] || return 0
+  local cur has=0 tmp
+  cur=$(LC_ALL=C tr -d '\000' < "$LAST_DEPLOY" 2>/dev/null | LC_ALL=C sed -n 's/^version=//p' | LC_ALL=C head -1)
+  [ "$cur" = "$KIT_VERSION" ] && return 0
+  LC_ALL=C grep -aq '^version=' "$LAST_DEPLOY" 2>/dev/null && has=1
+  tmp="${LAST_DEPLOY}.tmp.$$"
+  if LC_ALL=C awk -v v="$KIT_VERSION" -v has="$has" '
+    NR == 1 { print; if (has == 0) print "version=" v; next }
+    /^version=/ { if (!done) print "version=" v; done = 1; next }
+    { print }
+  ' "$LAST_DEPLOY" > "$tmp" 2>/dev/null; then
+    mv "$tmp" "$LAST_DEPLOY" 2>/dev/null || rm -f "$tmp" 2>/dev/null
+  else
+    rm -f "$tmp" 2>/dev/null
+  fi
+  return 0
+}
 
 check_template_upgrades() {
   [ "$NO_UPGRADE_CHECK" -eq 1 ] && return 0
@@ -156,23 +319,23 @@ deploy_from_source() {
   fi
 
   if [ "$FORCE" -eq 0 ] && [ -n "$PREV_STAMP" ] && [ "$PREV_STAMP" = "$stamp" ] && [ -f "${PROJECT_ROOT}/.sfk/kit/VERSION" ] && deploy_is_complete; then
+    rewrite_deploy_version
     write_status "up-to-date" "$stamp"
     check_template_upgrades
     return 0
   fi
 
-  if bash "$deploy_script" "$src_dir" "$PROJECT_ROOT" "$stamp"; then
-    local ver="unknown"
-    [ -f "${PROJECT_ROOT}/.sfk/kit/VERSION" ] && ver=$(tr -d '[:space:]' < "${PROJECT_ROOT}/.sfk/kit/VERSION")
+  if bash "$deploy_script" "$src_dir" "$PROJECT_ROOT" "$stamp" "$KIT_VERSION"; then
+    local ver="$KIT_VERSION"
     if [ -z "$PREV_STAMP" ]; then
-      log "初回展開しました（v${ver} / ${stamp}）。"
-      write_status "deployed" "v${ver} (${stamp})"
+      log "初回展開しました（${ver} / ${stamp}）。"
+      write_status "deployed" "${ver} (${stamp})"
     elif [ "$PREV_STAMP" != "$stamp" ]; then
-      log "更新しました（v${ver} / ${stamp}）。"
-      write_status "updated" "v${ver} (${stamp})"
+      log "更新しました（${ver} / ${stamp}）。"
+      write_status "updated" "${ver} (${stamp})"
     else
-      log "再展開しました（v${ver} / ${stamp}）。"
-      write_status "redeployed" "v${ver} (${stamp})"
+      log "再展開しました（${ver} / ${stamp}）。"
+      write_status "redeployed" "${ver} (${stamp})"
     fi
     check_template_upgrades
   else
@@ -185,6 +348,7 @@ deploy_from_source() {
 if [ -n "${SFK_LOCAL_SOURCE:-}" ] && [ -d "${SFK_LOCAL_SOURCE}" ]; then
   local_rev=$(git -C "$SFK_LOCAL_SOURCE" rev-parse --short HEAD 2>/dev/null || echo "local")
   local_hash=$(find "$SFK_LOCAL_SOURCE" -maxdepth 4 -not -path '*/.git/*' -type f -exec ls -l {} + 2>/dev/null | shasum | cut -c1-12 || echo "0")
+  resolve_local_version "$SFK_LOCAL_SOURCE"
   deploy_from_source "$SFK_LOCAL_SOURCE" "local@${local_rev}@${local_hash}"
   run_git_entry all
   exit 0
@@ -228,8 +392,10 @@ else
 fi
 
 offline_fallback=0
+went_network=0
 if [ "$need_fetch" -eq 1 ] && [ "${SFK_OFFLINE:-0}" != "1" ]; then
   if command -v curl >/dev/null 2>&1 && command -v tar >/dev/null 2>&1; then
+    went_network=1
     remote_sha=$(curl -fsSL --max-time 5 \
       -H "Accept: application/vnd.github.sha" \
       -H "User-Agent: sfk-sync" \
@@ -283,6 +449,7 @@ fi
 # Step 2: Deploy（キャッシュがあれば Worktree へ展開）
 if [ -d "$CACHE_SRC" ] && [ -f "${CACHE_SRC}/sync/deploy.sh" ]; then
   short_sha=$(printf '%s' "${cached_sha:-cached}" | cut -c1-12)
+  resolve_remote_version "${REPO}@${REF}@${short_sha}" "${cached_sha:-}" "$went_network"
   deploy_from_source "$CACHE_SRC" "${REPO}@${REF}@${short_sha}"
   if [ "$offline_fallback" -eq 1 ] && [ "$FORCE" -eq 1 ]; then
     log "注意: リモート確認できなかったためローカルキャッシュ（${short_sha}）を使用しました。"

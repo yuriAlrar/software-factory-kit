@@ -247,3 +247,14 @@ export function judgeSpecWrite(filePath, policy) {
 export function mentionsIssue(text, issue) {
   return new RegExp(`(^|[^0-9A-Za-z_&])#${issue}(?![0-9])`).test(text)
 }
+
+/** PR の本文に版の行が無いときの警告の文言（pre-pr.sh の SFK_VERSION_LINE_WARNING と同じ） */
+export const VERSION_LINE_WARNING = 'PR の本文に sfk の版の行がありません。本文に「sfk: <.sfk/sfk version の出力>」の行を書く。'
+
+/**
+ * PR の本文に、sfk の版の行があるか。行の頭（前の空白は可）が `sfk:` で、そのあとに空白でない文字が 1 つ以上ある行。値の形は確かめない。
+ * @param {string} text
+ */
+export function hasVersionLine(text) {
+  return /^[^\S\r\n]*sfk:[^\S\r\n]*\S/m.test(text)
+}
