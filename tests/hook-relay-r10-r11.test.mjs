@@ -13,6 +13,7 @@ import {
   envFor,
   git,
   lockExists,
+  lockPath,
   mkRepo,
   mkTmp,
   runHook,
@@ -37,6 +38,41 @@ function putMarker(gitDir, [name, kind]) {
   return p
 }
 const rmMarker = (p) => fs.rmSync(p, { recursive: true, force: true })
+
+/**
+ * ロックを別プロセスで見張る（このプロセスの他のテストが同期的に子プロセスを待っても、観測が止まらない）。
+ * 取ったときの時刻はロックの中身の started=（取った側が書く UNIX 秒）を使い、見張りの起き遅れで短く測らない。
+ * 戻り値の result は { started: <秒>, gone: <消えたのを見たミリ秒。timeoutMs までに消えなければ 0> }
+ */
+async function watchLock(file, timeoutMs) {
+  const watcher = spawn(
+    process.execPath,
+    [
+      '-e',
+      `const fs=require('fs');const [f,to]=process.argv.slice(1);let started=0;console.log('ready')
+const done=(gone)=>{console.log(JSON.stringify({started,gone}));process.exit(0)}
+setTimeout(()=>done(0),Number(to))
+setInterval(()=>{let c=null;try{c=fs.readFileSync(f,'utf8')}catch{}
+if(c!==null&&!started){const m=c.match(/^started=(\\d+)$/m);if(m)started=Number(m[1])}
+if(c===null&&started)done(Date.now())},20)`,
+      file,
+      String(timeoutMs),
+    ],
+    { stdio: ['ignore', 'pipe', 'inherit'] },
+  )
+  let out = ''
+  let onReady
+  const ready = new Promise((resolve) => (onReady = resolve))
+  watcher.stdout.on('data', (d) => {
+    out += d
+    if (out.includes('ready')) onReady()
+  })
+  const result = new Promise((resolve) =>
+    watcher.on('close', () => resolve(JSON.parse(out.trim().split('\n').filter((l) => l.startsWith('{')).pop() ?? '{"started":0,"gone":0}'))),
+  )
+  await ready
+  return { result }
+}
 
 describe('#93 R10 途中の操作の間は待つ', { concurrency: true }, () => {
   for (const marker of MARKERS) {
@@ -134,17 +170,24 @@ describe('#93 R10 途中の操作の間は待つ', { concurrency: true }, () => 
     assert.equal((await settle(repo, 800)).length, 0)
   })
 
+  // 終わらない操作のもとで、ロックを持っていた時間を見る。眠った回数で数えるので、負荷で遅れても短くはならない（下限は厳密）。
+  // 上限は既定（60 秒）と分けるためだけに取り、値（8・10 秒）との間に十分な余裕を置く（負荷で延びても揺れない）
   for (const value of ['08', '010']) {
-    it(`#93 R10: SFK_HOOK_SYNC_WAIT_SECONDS=${value} は 10 進（${Number(value)} 秒）。0 や既定ではなく、1.5 秒後に終われば待っていて同期する・標準エラーは空`, async () => {
+    const sec = Number(value)
+    it(`#93 R10: SFK_HOOK_SYNC_WAIT_SECONDS=${value} は 10 進（${sec} 秒）。0 でも既定（60 秒）でもなく、終わらない操作のもとでロックを ${sec} 秒以上持って待ち、既定より前に同期せずにロックを消す・標準エラーは空`, async () => {
       const repo = mkRepo()
-      const p = putMarker(repo.gitDir, MARKERS[2])
+      putMarker(repo.gitDir, MARKERS[2])
+      const { result } = await watchLock(lockPath(repo), 50000)
       const r = runHook(repo, 'post-merge', ['0'], { extra: { SFK_HOOK_SYNC_WAIT_SECONDS: value } })
       assert.deepEqual([r.status, r.stderr], [0, ''])
-      assert.equal(await waitUntil(() => lockExists(repo), 10000), true, 'ロックを取った')
-      assert.equal((await settle(repo, 1000)).length, 0)
-      assert.equal(lockExists(repo), true, '0 秒ではないので、ロックを持って待っている')
-      rmMarker(p)
-      assert.equal((await waitCalls(repo, 1, 12000)).length, 1)
+      const { started, gone } = await result
+      assert.ok(started > 0, 'ロックを取った')
+      assert.ok(gone > 0, 'フックから 50 秒以内にロックを消した（既定の 60 秒は待っていない）')
+      const held = gone - started * 1000
+      assert.ok(held >= sec * 1000, `ロックを ${sec} 秒以上持って待った（0 秒ではない）: ${held}ms`)
+      assert.ok(held < 45000, `既定（60 秒）ではない: ${held}ms`)
+      assert.equal(lockExists(repo), false)
+      assert.equal((await settle(repo, 800)).length, 0, '終わらない操作のもとでは同期しない')
     })
   }
 
