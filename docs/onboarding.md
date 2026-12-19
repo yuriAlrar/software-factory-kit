@@ -41,7 +41,7 @@ curl -fsSL https://raw.githubusercontent.com/yuriAlrar/software-factory-kit/main
    ./.sfk/sfk doctor
    ```
    問題がなければ、生成されたシム・設定・`.gitignore` 変更をコミットします（自動同期ファイルは `.gitignore` されるため差分に出ません）。
-   - `init.sh` は最後に、コミットすべきファイルの一覧と `git add` のコマンドを出します。シムが未コミットのままだと、git worktree・CI・ほかの開発者の手元にはシムが無く、フックや同期が黙って効きません。`./.sfk/sfk doctor` も、置かれているのに git で追跡されていないシムを `[WARN]` で知らせます（git のリポジトリでないときは確かめません）。
+   - `init.sh` は最後に、コミットすべきファイルの一覧と `git add` のコマンドを出します。シムが未コミットのままだと、git worktree・CI・ほかの開発者の手元にはシムが無く、フックや同期が黙って効きません。`./.sfk/sfk doctor` も、置かれているのに git で追跡されていないシムを `[WARN]` で知らせます（`.gitignore` で外しているものは `[INFO]` だけ。git のリポジトリでないときは確かめません）。
    - プリセットのままの `.sfk/config.json` が PJ と食い違っていると `[WARN]` が出ます（無いブランチ・スクリプト・パス、見つからないコマンド、GitHub 側で無効な Wiki、型の違うキー。詳細は [設定リファレンス](config-reference.md#doctor-が確かめる設定の中身)）。PJ に合わせて直してください。
 
 ---

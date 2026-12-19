@@ -46,7 +46,9 @@ function makeRepo() {
 
 /** 同期は飛ばして init を流す（R2 の案内はシム・テンプレートの配置の結果だけで決まる） */
 function init(target) {
-  const r = spawnSync(BASH, [path.join(KIT_ROOT, 'sync/init.sh'), '--skip-sync', '--target', target], { cwd: target, env: cleanEnv(), encoding: 'utf8', timeout: 60000 })
+  // HOME も一時ディレクトリにして、開発者の設定やキャッシュに触れない
+  const home = makeTempDir('sfk-init5-home-')
+  const r = spawnSync(BASH, [path.join(KIT_ROOT, 'sync/init.sh'), '--skip-sync', '--target', target], { cwd: target, env: cleanEnv({ HOME: home, SFK_CACHE_DIR: path.join(home, 'cache') }), encoding: 'utf8', timeout: 60000 })
   assert.equal(r.status, 0, r.stderr)
   return r.stdout
 }
@@ -99,6 +101,24 @@ describe('#5 R2 init: コミットすべきファイルの一覧と案内', () =
     assert.ok(g)
     assert.match(g, /（1 件）/)
     assert.ok(g.includes('  - .claude/settings.json\n'), g)
+  })
+
+  it('#5 R2: .gitignore で外したシムは一覧に入れず、外れていることを別の行で知らせる', () => {
+    const repo = makeRepo()
+    fs.appendFileSync(path.join(repo, '.git/info/exclude'), '.vscode/\n')
+    const out = init(repo)
+    const g = guide(out)
+    assert.ok(g, out)
+    assert.ok(!g.includes('  - .vscode/tasks.json\n'), g)
+    assert.match(out, /^\[sfk init\] \.gitignore で外れているシムがあります（\.vscode\/tasks\.json）。git worktree・CI では無くなります。意図どおりなら無視してください。$/m)
+  })
+
+  it('#5 R2: git が失敗して確かめられないときは、一覧をコミット済みとみなさず「確かめられませんでした」と出す', () => {
+    const repo = makeRepo()
+    fs.writeFileSync(path.join(repo, '.git/index'), 'broken')
+    const out = init(repo)
+    assert.match(out, /\[sfk init\] PJ にコミットすべきファイルが git で追跡されているかを確かめられませんでした/)
+    assert.equal(guide(out), null)
   })
 
   it('#5 R2: git のリポジトリでないときも、置いたファイルの一覧とコミットを促す案内を出す', () => {

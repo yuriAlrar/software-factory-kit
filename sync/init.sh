@@ -117,27 +117,50 @@ if [ -f "${KIT_ROOT}/harness/hooks/lib/common.sh" ]; then
   # shellcheck source=../harness/hooks/lib/common.sh
   . "${KIT_ROOT}/harness/hooks/lib/common.sh"
   commit_files=()
-  if command -v git >/dev/null 2>&1 && git -C "$TARGET_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  ignored_files=()
+  unverified=0
+  track_rc=0
+  track_out=$(sfk_shim_tracking_status "$TARGET_DIR") || track_rc=$?
+  if [ "$track_rc" -ne 1 ]; then
     in_git=1
-    # 追跡していないもの、と追跡していて差分があるもの（init が書き足した .gitignore・設定のマージなど）
-    while IFS= read -r rel; do
-      [ -n "$rel" ] && commit_files+=("$rel")
-    done < <(sfk_untracked_shim_paths "$TARGET_DIR" || true)
-    # （status の出力はリポジトリのトップからの相対なので、1 件ずつ差分の有無だけを見る）
-    while IFS= read -r rel; do
-      [ -e "${TARGET_DIR}/${rel}" ] || continue
-      case " ${commit_files[*]-} " in *" ${rel} "*) continue ;; esac
-      if [ -n "$(git --literal-pathspecs -C "$TARGET_DIR" status --porcelain=v1 --untracked-files=no -- "$rel" 2>/dev/null || true)" ]; then
-        commit_files+=("$rel")
-      fi
-    done < <(sfk_committed_shim_paths)
+    [ "$track_rc" -eq 2 ] && unverified=1
+    # 追跡していないもの（.gitignore で外れているものは別に知らせる）
+    while IFS="$(printf '\t')" read -r kind rel; do
+      case "$kind" in
+        UNTRACKED) commit_files+=("$rel") ;;
+        IGNORED) ignored_files+=("$rel") ;;
+      esac
+    done <<< "$track_out"
+    # 追跡していて、作業ツリーかステージに差分があるもの（init が書き足した .gitignore・マージした設定など）。
+    # status の出力はリポジトリのトップからの相対なので、1 件ずつ差分の有無だけを見る
+    if [ "$unverified" -eq 0 ]; then
+      while IFS= read -r rel; do
+        [ -e "${TARGET_DIR}/${rel}" ] || continue
+        case " ${commit_files[*]-} ${ignored_files[*]-} " in *" ${rel} "*) continue ;; esac
+        st_rc=0
+        st=$(sfk_git_plain --literal-pathspecs -C "$TARGET_DIR" status --porcelain=v1 --untracked-files=no -- "$rel" 2>/dev/null) || st_rc=$?
+        if [ "$st_rc" -ne 0 ]; then
+          unverified=1
+          break
+        fi
+        [ -n "$st" ] && commit_files+=("$rel")
+      done < <(sfk_committed_shim_paths)
+    fi
   else
     in_git=0
     while IFS= read -r rel; do
       [ -e "${TARGET_DIR}/${rel}" ] && commit_files+=("$rel")
     done < <(sfk_committed_shim_paths)
   fi
-  if [ "${#commit_files[@]}" -gt 0 ]; then
+  if [ "$unverified" -eq 1 ]; then
+    echo ""
+    echo "[sfk init] PJ にコミットすべきファイルが git で追跡されているかを確かめられませんでした（git が失敗しました）。"
+    echo "  次の sfk 管理のシムをコミットしたか、git status で確かめてください:"
+    while IFS= read -r rel; do
+      [ -e "${TARGET_DIR}/${rel}" ] && echo "  - ${rel}"
+    done < <(sfk_committed_shim_paths)
+    echo ""
+  elif [ "${#commit_files[@]}" -gt 0 ]; then
     echo ""
     echo "[sfk init] 次のファイルを PJ のリポジトリにコミットしてください（${#commit_files[@]} 件）:"
     for rel in "${commit_files[@]}"; do
@@ -145,12 +168,15 @@ if [ -f "${KIT_ROOT}/harness/hooks/lib/common.sh" ]; then
     done
     echo "  コミットしないと、git worktree・CI・ほかの開発者の手元にはこれらが無く、フックや同期が黙って効きません。"
     if [ "$in_git" -eq 1 ]; then
-      echo "  $(sfk_git_add_command "$TARGET_DIR" "${commit_files[@]}")"
+      echo "  $(sfk_git_add_command "${commit_files[@]}")"
       echo "  のあとコミットします（issue の無い導入作業なら、メッセージの本文に No-Issue: <理由> の行を書きます）。"
     else
       echo "  git のリポジトリにしたうえで、これらをコミットしてください。"
     fi
     echo ""
+  fi
+  if [ "$unverified" -eq 0 ] && [ "${#ignored_files[@]}" -gt 0 ]; then
+    echo "[sfk init] .gitignore で外れているシムがあります（${ignored_files[*]}）。git worktree・CI では無くなります。意図どおりなら無視してください。"
   fi
 fi
 

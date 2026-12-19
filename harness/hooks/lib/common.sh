@@ -273,40 +273,55 @@ sfk_committed_shim_paths() {
     .gitignore
 }
 
-# 引数 $1: PJ のルート。sfk_committed_shim_paths のうち、ルートにあるのに git が追跡していない（git ls-files に出ない）
-# ものを 1 行 1 件で出力する（#5）。無いファイルは数えない（有無は doctor のほかの項目が見る）。
-# git のリポジトリでない・git が無いときは何も出さずに 1 を返す。
-sfk_untracked_shim_paths() {
-  local root="${1:-${SFK_PROJECT_ROOT:-.}}" rel tracked
+# git を、パスの指定の解釈と位置を変える環境変数を外して実行する（#5）。
+# GIT_GLOB_PATHSPECS などが親から渡っていると、--literal-pathspecs とぶつかって失敗したり、パスが別の意味になったりするため。
+sfk_git_plain() {
+  (
+    unset GIT_LITERAL_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS GIT_ICASE_PATHSPECS \
+      GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_PREFIX GIT_NAMESPACE
+    exec git "$@"
+  )
+}
+
+# 引数 $1: PJ のルート。sfk_committed_shim_paths のうち、ルートにあるのに git が追跡していないもの（git ls-files に出ない）を
+# 1 行 1 件「<種類>\t<パス>」で出力する（#5）。種類は次のどちらか。無いファイルは数えない（有無は doctor のほかの項目が見る）。
+#   UNTRACKED: 追跡しておらず、.gitignore でも外れていない（コミットすべきもの）
+#   IGNORED:   追跡しておらず、.gitignore で外れている（PJ がわざと外しているかもしれないもの）
+# 戻り値: 0 = 確かめた（出力が空なら全部追跡している）、1 = git のリポジトリでない・git が無い（確かめない）、
+#         2 = git が失敗して確かめられなかった（「未追跡なし」とは区別する）
+sfk_shim_tracking_status() {
+  local root="${1:-${SFK_PROJECT_ROOT:-.}}" rel tracked ignored rc
   command -v git >/dev/null 2>&1 || return 1
-  git -C "$root" rev-parse --is-inside-work-tree >/dev/null 2>&1 || return 1
-  local -a present=()
+  sfk_git_plain -C "$root" rev-parse --is-inside-work-tree >/dev/null 2>&1 || return 1
+  local -a present=() untracked=()
   while IFS= read -r rel; do
     [ -e "${root}/${rel}" ] && present+=("$rel")
   done < <(sfk_committed_shim_paths)
   [ "${#present[@]}" -gt 0 ] || return 0
   # ls-files の出力は -C のディレクトリからの相対（ルートがリポジトリのサブディレクトリでも rel とそろう）
-  tracked=$(git --literal-pathspecs -C "$root" ls-files -- "${present[@]}" 2>/dev/null) || return 0
+  tracked=$(sfk_git_plain --literal-pathspecs -C "$root" ls-files -- "${present[@]}" 2>/dev/null) || return 2
   for rel in "${present[@]}"; do
-    printf '%s\n' "$tracked" | grep -Fxq -- "$rel" || printf '%s\n' "$rel"
+    printf '%s\n' "$tracked" | grep -Fxq -- "$rel" || untracked+=("$rel")
+  done
+  [ "${#untracked[@]}" -gt 0 ] || return 0
+  # check-ignore の終了コード: 0 = 外れているものがある、1 = 無い、それ以外 = 失敗
+  rc=0
+  ignored=$(sfk_git_plain -C "$root" check-ignore -- "${untracked[@]}" 2>/dev/null) || rc=$?
+  [ "$rc" -le 1 ] || return 2
+  for rel in "${untracked[@]}"; do
+    if printf '%s\n' "$ignored" | grep -Fxq -- "$rel"; then
+      printf 'IGNORED\t%s\n' "$rel"
+    else
+      printf 'UNTRACKED\t%s\n' "$rel"
+    fi
   done
   return 0
 }
 
-# 引数 $1: PJ のルート、$2 以降: パス。.gitignore で除外されているもの（git add に -f が要るもの）を 1 行 1 件で出力する。
-sfk_ignored_paths() {
-  local root="$1"
-  shift
-  [ "$#" -gt 0 ] || return 0
-  git -C "$root" check-ignore -- "$@" 2>/dev/null || true
-}
-
-# 引数 $1: PJ のルート、$2 以降: パス。コミットするための git add のコマンドを 1 行で出力する（除外中のものがあれば -f を付ける）。
+# 引数 $1 以降: パス。コミットするための git add のコマンドを 1 行で出力する。
 sfk_git_add_command() {
-  local root="$1" p force=""
-  shift
-  [ -n "$(sfk_ignored_paths "$root" "$@")" ] && force=" -f"
-  printf 'git add%s --' "$force"
+  local p
+  printf 'git add --'
   for p in "$@"; do
     printf ' %q' "$p"
   done

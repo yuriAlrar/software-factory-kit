@@ -106,14 +106,50 @@ describe('#5 R1 doctor: シムの git 追跡', () => {
     assert.doesNotMatch(block, /config\.json/)
   })
 
-  it('#5 R1: .gitignore で除外されたシムは、その旨を添え、git add に -f を付けて案内する', () => {
+  it('#5 R1: .gitignore で外したシムは WARN にせず、INFO で知らせる（未追跡で ignore されていないものだけを WARN にする）', () => {
     const root = makeProject()
     writeFile(root, '.vscode/tasks.json', '{}\n')
     writeFile(root, '.gitignore', '.vscode/\n')
-    const block = shimBlock(doctor(root).out)
-    assert.ok(block)
-    assert.match(block, /- \.vscode\/tasks\.json（\.gitignore で除外されています）/)
-    assert.match(block, /git add -f -- /)
+    const out = doctor(root).out
+    const block = shimBlock(out)
+    assert.ok(block, out)
+    assert.doesNotMatch(block, /\.vscode\/tasks\.json/)
+    assert.doesNotMatch(block, /git add -f/)
+    assert.match(out, /^ {2}\[INFO\] \.gitignore で外れているシムがあります（\.vscode\/tasks\.json）。git worktree・CI では無くなります。意図どおりなら無視してください$/m)
+  })
+
+  it('#5 R1: .gitignore で外したシムしか残っていなければ、OK と INFO を出し、WARN は出さない', () => {
+    const root = makeProject()
+    git(root, ['add', '-A'])
+    git(root, ['commit', '-q', '-m', 'add shims'])
+    writeFile(root, '.vscode/tasks.json', '{}\n')
+    fs.appendFileSync(path.join(root, '.git/info/exclude'), '.vscode/\n')
+    const out = doctor(root).out
+    assert.equal(shimBlock(out), null, out)
+    assert.match(out, /\[OK\] {3}PJ にコミットすべきシムは git で追跡されています/)
+    assert.match(out, /\[INFO\] \.gitignore で外れているシムがあります（\.vscode\/tasks\.json）/)
+  })
+
+  it('#5 R1: GIT_GLOB_PATHSPECS=1 を渡されても、未追跡のシムを「追跡されています」とは言わない', () => {
+    const root = makeProject()
+    const r = spawnSync(BASH, [SFK_BIN, 'doctor'], { cwd: root, env: cleanEnv({ SFK_PROJECT_ROOT: root, GIT_GLOB_PATHSPECS: '1' }), encoding: 'utf8', timeout: 60000 })
+    assert.doesNotMatch(r.stdout, /\[OK\] {3}PJ にコミットすべきシムは git で追跡されています/)
+    assert.ok(shimBlock(r.stdout), r.stdout)
+  })
+
+  it('#5 R1: GIT_ICASE_PATHSPECS=1 を渡されても、未追跡のシムを WARN にする', () => {
+    const root = makeProject()
+    const r = spawnSync(BASH, [SFK_BIN, 'doctor'], { cwd: root, env: cleanEnv({ SFK_PROJECT_ROOT: root, GIT_ICASE_PATHSPECS: '1' }), encoding: 'utf8', timeout: 60000 })
+    assert.match(shimBlock(r.stdout) ?? '', /（3 件）/, r.stdout)
+  })
+
+  it('#5 R1: git が失敗して確かめられないときは、OK にせず「確かめられませんでした」の WARN を出す', () => {
+    const root = makeProject()
+    // 壊れた index を置き、ls-files を失敗させる
+    fs.writeFileSync(path.join(root, '.git/index'), 'broken')
+    const out = doctor(root).out
+    assert.doesNotMatch(out, /\[OK\] {3}PJ にコミットすべきシムは git で追跡されています/)
+    assert.match(out, /^ {2}\[WARN\] PJ にコミットすべきシムが git で追跡されているかを確かめられませんでした/m)
   })
 
   it('#5 R1: git のリポジトリでないときは、追跡の確認を飛ばす（OK も WARN も出さず、doctor は最後まで流れる）', () => {
