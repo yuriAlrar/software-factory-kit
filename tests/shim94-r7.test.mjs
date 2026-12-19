@@ -246,7 +246,7 @@ describe('#94 R7 どれも見つからないとき', { concurrency: 4 }, () => {
     const { repo, cache, status } = noKit()
     const net = makeNet()
     net.tarball(kit)
-    const PATH = `${path.join(net.dir, 'bin')}${path.delimiter}${toolsDir(['tar', 'curl', 'mktemp', 'git'])}`
+    const PATH = `${path.join(net.dir, 'bin')}${path.delimiter}${toolsDir(['tar', 'curl', 'git'])}`
     const r = runShim(repo, ['--status-file', status], { ...net.env(), PATH, SFK_CACHE_DIR: cache, SFK_LOCAL_SOURCE: null })
     assert.equal(r.status, 0, r.stderr)
     assert.ok(r.stderr.includes(WARN), r.stderr)
@@ -298,7 +298,7 @@ describe('#94 R7 どれも見つからないとき', { concurrency: 4 }, () => {
   it('#94 R7: jq が無くても（config を読めない）、kit.repo・kit.ref・autoSync は既定（yuriAlrar/software-factory-kit・main・true）として取りに行く', () => {
     const { repo, cache } = noKit()
     const net = makeNet()
-    const PATH = `${path.join(net.dir, 'bin')}${path.delimiter}${toolsDir(['jq', 'curl', 'mktemp', 'git'])}`
+    const PATH = `${path.join(net.dir, 'bin')}${path.delimiter}${toolsDir(['jq', 'curl', 'git'])}`
     const r = runShim(repo, ['--quiet'], { ...net.env(), PATH, SFK_CACHE_DIR: cache, SFK_LOCAL_SOURCE: null })
     assert.equal(r.status, 0, r.stderr)
     const a = archiveCalls(net)

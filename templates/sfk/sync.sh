@@ -126,7 +126,13 @@ remote_sha=$(curl -fsSL --max-time 5 -H "Accept: application/vnd.github.sha" -H 
   "https://api.github.com/repos/${REPO}/commits/${REF}" 2>/dev/null | tr -d '[:space:]' || true)
 # API で取れなければ空のまま（後でアーカイブのハッシュで代用する。git ls-remote は使わない）
 
-tmp_dir=$(mktemp -d "${TMPDIR:-/tmp}/sfk-shim.XXXXXX" 2>/dev/null || mktemp -d 2>/dev/null) || give_up
+# macOS の mktemp は「mktemp -d」「mktemp -d -t <接頭辞>」では TMPDIR を見ない。テンプレートを明示して TMPDIR の下に作る (#90)
+tmp_dir=$(mktemp -d "${TMPDIR:-/tmp}/sfk-sync.XXXXXXXXXX" 2>/dev/null) || tmp_dir=""
+if [ -z "$tmp_dir" ]; then
+  # ネットワーク不通と見分けられるよう、手元で作れなかったことを出す（--quiet のときは出さない）
+  [ "$QUIET" -eq 0 ] && echo "[sfk] 警告: 一時ディレクトリを作れませんでした（TMPDIR=${TMPDIR:-/tmp}）。" >&2
+  give_up
+fi
 tarball="${tmp_dir}/kit.tar.gz"
 if ! curl -fsSL --max-time 15 -H "User-Agent: sfk-sync" "https://github.com/${REPO}/archive/${REF}.tar.gz" -o "$tarball" 2>/dev/null; then
   rm -rf "$tmp_dir"; give_up
