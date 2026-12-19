@@ -179,7 +179,7 @@ export function makeNet() {
     started: () => fs.existsSync(path.join(dir, 'tags_pid')),
     // 眠る偽 git が眠り切った（打ち切られずに tagsSleep の秒数を過ごした）
     slept: () => fs.existsSync(path.join(dir, 'tags_slept')),
-    // 眠る偽 git（exec した sleep）がまだ生きているか。打ち切りで止められたなら false
+    // 眠る偽 git（exec した node の眠り）がまだ生きているか。打ち切りで止められたなら false
     sleeperAlive() {
       const f = path.join(dir, 'tags_pid')
       if (!fs.existsSync(f)) return false
