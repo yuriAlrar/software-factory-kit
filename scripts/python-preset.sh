@@ -17,19 +17,21 @@ set -u
 
 ROOT=$(git rev-parse --show-toplevel 2>/dev/null || pwd -P)
 cd "$ROOT" || exit 1
+ROOT=$(pwd -P)
 # 親から受け継いだ pathspec の解釈の切り替えを外す（下の :(glob) を効かせるため）
 unset GIT_LITERAL_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS GIT_ICASE_PATHSPECS
 
-# git worktree のときのメインのチェックアウト（無ければ空）
+# git worktree のときの親（メイン）のチェックアウト（無ければ空）。
+# sync/git-entry.sh の parent_checkout と同じ求め方: git worktree list --porcelain の 1 つ目の塊。bare は除く。
 main_checkout() {
-  local common
-  common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 0
-  case "$common" in
-    */.git)
-      common="${common%/.git}"
-      [ "$common" != "$ROOT" ] && printf '%s' "$common"
-      ;;
-  esac
+  local first path abs
+  first=$(git -C "$ROOT" worktree list --porcelain 2>/dev/null | awk 'BEGIN{n=0} /^$/ {exit} {print}')
+  [ -n "$first" ] || return 0
+  printf '%s\n' "$first" | grep -Fxq 'bare' && return 0
+  path=$(printf '%s\n' "$first" | sed -n '1s/^worktree //p')
+  [ -n "$path" ] && [ -d "$path" ] || return 0
+  abs=$(cd "$path" 2>/dev/null && pwd -P) || return 0
+  [ -n "$abs" ] && [ "$abs" != "$ROOT" ] && printf '%s' "$abs"
   return 0
 }
 

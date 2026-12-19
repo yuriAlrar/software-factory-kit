@@ -72,21 +72,9 @@ else
   echo "  維持: .sfk/config.json（既存設定を保護）"
 fi
 
-# 作ったときだけ、typecheck が pyright で、pyright が見つからなければ typecheck を空にする（python プリセット）
-if [ "$CONFIG_CREATED" -eq 1 ] && ! command -v pyright >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
-  node -e '
-    const fs = require("fs")
-    const file = process.argv[1]
-    try {
-      const c = JSON.parse(fs.readFileSync(file, "utf8"))
-      const t = c && c.commands && c.commands.typecheck
-      if (typeof t === "string" && /^\s*pyright(\s|$)/.test(t)) {
-        c.commands.typecheck = ""
-        fs.writeFileSync(file, JSON.stringify(c, null, 2) + "\n")
-        console.log("  調整: pyright が見つからないため、commands.typecheck を空にしました")
-      }
-    } catch {}
-  ' "${TARGET_DIR}/.sfk/config.json" </dev/null || true
+# 作ったときだけ、typecheck が pyright で、pyright が PATH に無ければ typecheck を空にする（python プリセット）
+if [ "$CONFIG_CREATED" -eq 1 ] && command -v node >/dev/null 2>&1 && [ -f "${KIT_ROOT}/scripts/init-typecheck.mjs" ]; then
+  node "${KIT_ROOT}/scripts/init-typecheck.mjs" "$TARGET_DIR" </dev/null || true
 fi
 
 # 2. シム・テンプレート配置と非破壊マージ（upgrade-templates.mjs に一本化）

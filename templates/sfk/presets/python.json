@@ -31,7 +31,8 @@
       "src",
       "test",
       "tests",
-      "pyproject.toml"
+      "pyproject.toml",
+      "*.py"
     ]
   },
   "policy": {

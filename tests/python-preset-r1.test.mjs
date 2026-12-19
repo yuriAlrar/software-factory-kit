@@ -86,6 +86,70 @@ describe('#33 R1 python プリセットのテストコマンド', () => {
     assert.equal(r.stdout.trim(), `RAN ${path.join(repo, '.venv/bin/python')}`)
   })
 
+  describe('上位と下位の候補が両方使えるときの順番', () => {
+    function worktreeSetup() {
+      const ctx = setup()
+      touch(ctx.repo, 'README')
+      git(ctx.repo, ['add', 'README'], ctx.env)
+      git(ctx.repo, ['commit', '-q', '-m', 'init'], ctx.env)
+      const wt = path.join(ctx.base, 'wt')
+      git(ctx.repo, ['worktree', 'add', '-q', '-b', 'feature/issue1', wt], ctx.env)
+      return { ...ctx, wt }
+    }
+
+    it('worktree 自身の .venv が、親の .venv より先に選ばれる', () => {
+      const { repo, wt, extra, env } = worktreeSetup()
+      writeFakePython(path.join(wt, '.venv/bin/python'), { hasPytest: true })
+      writeFakePython(path.join(repo, '.venv/bin/python'), { hasPytest: true })
+      writeFakePython(path.join(extra, 'python3'), { hasPytest: true })
+      const r = run(wt, env, ['pytest'])
+      assert.equal(r.status, 0, r.stderr)
+      assert.equal(r.stdout.trim(), `RAN ${path.join(wt, '.venv/bin/python')}`)
+    })
+
+    it('親の .venv が python3 より先に選ばれる', () => {
+      const { repo, wt, extra, env } = worktreeSetup()
+      writeFakePython(path.join(repo, '.venv/bin/python'), { hasPytest: true })
+      writeFakePython(path.join(extra, 'python3'), { hasPytest: true })
+      writeFakePython(path.join(extra, 'python'), { hasPytest: true })
+      const r = run(wt, env, ['pytest'])
+      assert.equal(r.status, 0, r.stderr)
+      assert.equal(r.stdout.trim(), `RAN ${path.join(repo, '.venv/bin/python')}`)
+    })
+
+    it('python3 が python より先に選ばれる', () => {
+      const { repo, extra, env } = setup()
+      writeFakePython(path.join(extra, 'python3'), { hasPytest: true })
+      writeFakePython(path.join(extra, 'python'), { hasPytest: true })
+      const r = run(repo, env, ['pytest'])
+      assert.equal(r.status, 0, r.stderr)
+      assert.equal(r.stdout.trim(), `RAN ${path.join(extra, 'python3')}`)
+    })
+
+    it('python3 が無いときは python が選ばれる', () => {
+      const { repo, extra, env } = setup()
+      writeFakePython(path.join(extra, 'python'), { hasPytest: true })
+      const r = run(repo, env, ['pytest'])
+      assert.equal(r.status, 0, r.stderr)
+      assert.equal(r.stdout.trim(), `RAN ${path.join(extra, 'python')}`)
+    })
+  })
+
+  it('bare リポジトリから作った worktree では、親の .venv を探さない（bare は親のチェックアウトにしない）', () => {
+    const { base, repo, extra, env } = setup()
+    touch(repo, 'README')
+    git(repo, ['add', 'README'], env)
+    git(repo, ['commit', '-q', '-m', 'init'], env)
+    const bare = path.join(base, 'bare.git')
+    git(base, ['clone', '-q', '--bare', repo, bare], env)
+    const wt = path.join(base, 'wt-bare')
+    git(bare, ['worktree', 'add', '-q', wt, 'main'], env)
+    writeFakePython(path.join(extra, 'python3'), { hasPytest: true })
+    const r = run(wt, env, ['pytest'])
+    assert.equal(r.status, 0, r.stderr)
+    assert.equal(r.stdout.trim(), `RAN ${path.join(extra, 'python3')}`)
+  })
+
   it('どれも使えなければ、作り方を示して 0 以外で止まる', () => {
     const { repo, env } = setup()
     writeFakePython(path.join(repo, '.venv/bin/python'), { hasPytest: false })
