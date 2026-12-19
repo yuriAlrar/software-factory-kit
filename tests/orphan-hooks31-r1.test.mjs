@@ -230,24 +230,66 @@ describe('#31 R1 doctor: 参照されなくなった旧フックの残り', () =
     return repo
   }
 
-  /** 追跡を確かめられなかったとき: rm -r には寄せず、git rm を先に試すよう案内している */
+  /** 追跡を確かめられなかったとき: rm -r には寄せず、git rm を 1 件ずつ先に試すよう案内している */
   function assertUnverifiedGuidance(block) {
     assert.ok(block)
     assert.match(block, /- \.claude\/hooks\/old-guard\.sh/)
     assert.doesNotMatch(block, /^ {9}rm -r --/m)
     assert.match(block, /追跡を確かめられませんでした/)
+    assert.match(block, /1 件ずつ/)
     assert.match(block, /^ {9}git rm -r -- ':\(literal\)\.claude\/hooks\/old-guard\.sh'$/m)
   }
 
   it('#31 R1: index が壊れて追跡を確かめられないとき、追跡済みのフックに rm -r を案内しない', () => {
     const repo = projectWithTrackedOrphan()
     fs.writeFileSync(path.join(repo, '.git/index'), 'broken')
-    assertUnverifiedGuidance(orphanBlock(doctor(repo).out))
+    const block = orphanBlock(doctor(repo).out)
+    assertUnverifiedGuidance(block)
+    assert.match(block, /git が失敗して/)
   })
 
-  it('#31 R1: safe.directory で git に拒まれるとき、追跡済みのフックに rm -r を案内しない', () => {
+  it('#31 R1: safe.directory で git に拒まれるとき、追跡済みのフックに rm -r を案内せず、safe.directory を確かめるよう書く', () => {
     const repo = projectWithTrackedOrphan()
-    assertUnverifiedGuidance(orphanBlock(doctor(repo, { GIT_TEST_ASSUME_DIFFERENT_OWNER: '1' }).out))
+    const block = orphanBlock(doctor(repo, { GIT_TEST_ASSUME_DIFFERENT_OWNER: '1' }).out)
+    assertUnverifiedGuidance(block)
+    assert.match(block, /safe\.directory/)
+  })
+
+  it('#31 R1: 確かめられないものが複数あるとき、git rm を 1 行に 1 件ずつ案内する', () => {
+    const repo = projectWithTrackedOrphan()
+    writeFile(repo, '.agents/hooks/old-session.sh', '#!/bin/bash\n')
+    const block = orphanBlock(doctor(repo, { GIT_TEST_ASSUME_DIFFERENT_OWNER: '1' }).out)
+    const lines = block.split('\n').filter(l => l.trim().startsWith('git rm -r --'))
+    assert.deepEqual(lines.map(l => l.trim()).sort(), [
+      "git rm -r -- ':(literal).agents/hooks/old-session.sh'",
+      "git rm -r -- ':(literal).claude/hooks/old-guard.sh'",
+    ])
+  })
+
+  it('#31 R1: git が見つからないときは「git が見つからないため」と書き、safe.directory の案内は出さない', () => {
+    const repo = projectWithTrackedOrphan()
+    // git だけを除いたコマンド置き場（標準の置き場から git 以外をリンクする）
+    const bin = makeTempDir('sfk-orphan31-nogit-')
+    const link = (name, target) => {
+      if (name === 'git') return
+      const dest = path.join(bin, name)
+      try { fs.lstatSync(dest); return } catch {}
+      fs.symlinkSync(target, dest)
+    }
+    for (const name of ['jq']) {
+      const w = spawnSync('sh', ['-c', 'command -v jq'], { encoding: 'utf8' })
+      if (w.status === 0) link(name, w.stdout.trim())
+    }
+    link('node', process.execPath)
+    for (const sys of ['/bin', '/usr/bin']) {
+      let names = []
+      try { names = fs.readdirSync(sys) } catch { continue }
+      for (const name of names) link(name, path.join(sys, name))
+    }
+    const block = orphanBlock(doctor(repo, { PATH: bin }).out)
+    assertUnverifiedGuidance(block)
+    assert.match(block, /git が見つからないため/)
+    assert.doesNotMatch(block, /safe\.directory/)
   })
 
   it('#31 対象外: doctor は旧フックを消さない', () => {

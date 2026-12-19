@@ -72,9 +72,11 @@ describe('#31 R2 移行ガイドの旧フックの整理手順', () => {
     assert.ok(migrationSection().includes(":(literal)"))
   })
 
-  it('#31 R2 対象外: ./.sfk/sfk update を含む文に、旧フックを自動では消さないことを表す否定の語がある', () => {
+  it('#31 R2 対象外: ./.sfk/sfk update を含む文の文末の述語が否定（旧フックを自動では消さない）になっている', () => {
     const sents = sentencesWith(migrationSection(), './.sfk/sfk update')
     assert.ok(sents.length > 0, '小節の中に ./.sfk/sfk update があること')
-    assert.ok(sents.some(t => /消しません|消さない|削除しません|削除しない/.test(t)), JSON.stringify(sents))
+    // 従属節（「消さないよう」など）ではなく、文末の述語（「。」の直前）が否定であること
+    const NEG_END = /(?:消しません|消さない|削除しません|削除しない|消すことはしません)(?:です)?。$/
+    assert.ok(sents.some(t => NEG_END.test(t.trim())), JSON.stringify(sents))
   })
 })

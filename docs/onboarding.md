@@ -119,7 +119,7 @@ git diff            # 差分を確認してコミット
         - どこからも参照されていない `.claude/hooks/*.sh`・`.agents/hooks/*.sh`（`.claude/settings.json`・`.claude/settings.local.json`・`.agents/hooks.json`・`.sfk/config.json`（`customCommitChecks` など）に `hooks/<名前>` の形で書かれたもの、およびそれらが名前で読み込むスクリプトは、参照されているとみなして挙げません）
         - `.sfk/.githooks` の sfk のフックが中継から動いているのに残っている旧 `.githooks/`（git が `core.hooksPath` で `.githooks` を使っているあいだは挙げません。先にこのチェックリストの「`core.hooksPath` を設定する既存スクリプトの確認」に沿って外します）
      2. doctor が見るのは上の 4 つの設定ファイルだけです。一覧のものが PJ 固有のフックとして使われていないことを、`package.json` のスクリプトや CI から呼んでいないかも含めて確かめます。
-     3. PJ のルートで、案内のコマンドを実行して消し、コミットします。追跡しているものは `git rm -r -- ':(literal)<パス>'...`（`[ ]` や `*` を含む名前でも、ほかのファイルに当たらない形）、追跡していないものは `rm -r -- '<パス>'...` です。
+     3. PJ のルートで、案内のコマンドを実行して消し、コミットします。追跡しているものは `git rm -r -- ':(literal)<パス>'...`（`[ ]` や `*` を含む名前でも、ほかのファイルに当たらない形）、追跡していないものは `rm -r -- '<パス>'...` です。git が見つからない・失敗して追跡を確かめられないものは、doctor が `git rm -r -- ':(literal)<パス>'` を 1 件ずつ案内します。先にそれを 1 件ずつ試し（追跡していないパスが混ざると、まとめて渡したコマンドは全体が止まります）、追跡していないと言われたものだけを `rm -r` で消します。
      4. もう一度 `./.sfk/sfk doctor` を実行し、`[WARN]` が消えたことを確かめます。
 4. **`core.hooksPath` を設定する既存スクリプトの確認**
    - sfk の Git フックは共通フック置き場（`.git/hooks/`）の中継から動きます。`package.json` の `prepare` やセットアップスクリプトに `git config core.hooksPath .githooks`（や `.husky` 等）のような設定が残っていると、`core.hooksPath` が設定された時点で中継が使われなくなり、コミットの決まりが動きません（`./.sfk/sfk doctor` が `[WARN]`、エージェントのコミットも止まります）。`core.hooksPath` を設定するスクリプトは消してください。

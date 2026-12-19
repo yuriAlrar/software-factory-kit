@@ -191,11 +191,13 @@ _orphan_in_repo() {
 # 検知と案内だけで、消さない。案内のコマンドは :(literal) を付け、[ ] や * を含む名前でも別のファイルに当たらないようにする。
 check_orphan_legacy_hooks() {
   # in_repo: .git の有無で決めた「リポジトリの中か」。git_ok: リポジトリの中で git が使えたか（rev-parse が通ったか）
-  local in_repo=0 git_ok=0 hooks_dir="" f name rel refs="" changed
+  # has_git: git のコマンドが見つかったか（見つからないときと、git が失敗したときとで案内を分ける）
+  local in_repo=0 git_ok=0 has_git=0 hooks_dir="" f name rel refs="" changed
   local ref_sources=".claude/settings.json・.claude/settings.local.json・.agents/hooks.json・.sfk/config.json"
+  command -v git >/dev/null 2>&1 && has_git=1
   if _orphan_in_repo "$PROJECT_ROOT"; then
     in_repo=1
-    if command -v git >/dev/null 2>&1 && _orphan_git -C "$PROJECT_ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    if [ "$has_git" -eq 1 ] && _orphan_git -C "$PROJECT_ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
       git_ok=1
       hooks_dir=$(sfk_git_hooks_dir "$PROJECT_ROOT" || true)
     fi
@@ -310,11 +312,16 @@ check_orphan_legacy_hooks() {
     printf '\n'
   fi
   if [ "${#unknown[@]}" -gt 0 ]; then
-    echo "         次のものは git が失敗して追跡を確かめられませんでした（safe.directory や .git の状態を確かめてください）。"
-    echo "         まず git rm を試し、追跡していないと言われたものだけを rm -r で消してください:"
-    printf '         git rm -r --'
-    for rel in "${unknown[@]}"; do printf ' %s' "$(_orphan_quote ":(literal)${rel}")"; done
-    printf '\n'
+    if [ "$has_git" -eq 0 ]; then
+      echo "         次のものは git が見つからないため、追跡を確かめられませんでした（git を入れてから doctor をやり直せます）。"
+    else
+      echo "         次のものは git が失敗して追跡を確かめられませんでした（safe.directory や .git の状態を確かめてください）。"
+    fi
+    echo "         まず git rm を 1 件ずつ試し（追跡していないパスが混ざると、まとめて渡したコマンドは全体が止まります）、"
+    echo "         追跡していないと言われたものだけを rm -r で消してください:"
+    for rel in "${unknown[@]}"; do
+      echo "         git rm -r -- $(_orphan_quote ":(literal)${rel}")"
+    done
   fi
   warn=$((warn + 1))
 }
