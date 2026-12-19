@@ -61,3 +61,4 @@
 - スキル: `.agents/skills.json` 経由で `.claude/skills/`（`harness-issues` および PJ 固有スキル）が読み込まれる
 - フック: `.agents/hooks.json` が `.sfk/run-hook.sh` 経由で `.claude/settings.json` と同一のガード・同期を行う
 - PR 本文末尾の署名行は任意（AGY で作成した場合は `🤖 Generated with Antigravity` としてもよい）
+- PR を出した直後のレビュワーの追加（`git.prReviewers`、空ならリポジトリのオーナーへの `gh pr edit --add-reviewer`）は、`review-requester.md` の「レビュワーの足し方」のとおり AGY でも行う
