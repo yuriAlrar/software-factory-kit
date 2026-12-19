@@ -13,6 +13,7 @@
 
 - 作業は GitHub issue で切ります（無ければユーザーと決めて `.github/ISSUE_TEMPLATE/feature.yml` の形で立てる）。
 - `.sfk/config.json` の `git.branchFrom`（既定 `origin/main`）から `feature/issue<N>` を切って作業します。
+  - 切ったあと、sfk の保護パスに未コミットの差分が残っていないかを `.sfk/sfk doctor` で確かめます（一覧は `.sfk/sfk status`。気になるパスだけなら `git status --short -- <パス>`）。残っていたら直さずに人に伝え、同期の取り込みとしてコミットするか、起点の版に戻すかを決めてもらいます。
 - `main`・`staging` 等のリリースブランチには直接コミットしません。設定や資料の小さな直しで issue が要らないときだけ、コミットメッセージに `No-Issue: <理由>` を書きます。
 - 機能の仕様は **作業の issue 本文** に書きます。保守する仕様書（`.sfk/config.json` の `policy.maintainedSpecs`）に触れるときだけ対応する仕様書も直し、PR 本文に `## 仕様の変更点`（`.sfk/sfk spec-changes` の出力）を貼ります。
 - コミットはひとまとまりの作業と最終確認が終わった時点で行います（`--no-verify` 等で `.githooks/` を飛ばさない）。

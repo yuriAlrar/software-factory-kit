@@ -18,6 +18,9 @@
   ```bash
   git fetch origin && git switch -c feature/issue<N> --no-track <git.branchFrom> && git branch --show-current
   ```
+  - ブランチを切ったら、sfk の保護パスに未コミットの差分が残っていないかを `.sfk/sfk doctor` で確かめます（「保護パスに未コミットの差分」の行。セッションの始まりのフックも 1 行で警告します）。起点より新しい sfk 同期を持つブランチから切ると、サンドボックスが保護パスを書き換えさせず、前の版のまま差分で残ることがあります。
+    - doctor は `.sfk/config.json` の `policy.protectedPaths` で足した場所と同期ファイルも含めて確かめます。保護パスの一覧は `.sfk/sfk status` に出ます。気になるパスだけなら `git status --short -- .claude/settings.json .sfk/sync.sh` のように確かめられます。
+    - 差分が出たら、メインは保護パスを直さず、そのことを人に伝えて、次のどちらにするかを決めてもらいます: 同じ内容を新しいブランチにコミットする（同期の取り込み）／起点の版に戻す。
 - PR の本文には `issue: #N` の行を書きます。`git.releaseBranches`（`main`・`staging` 等）には直接コミットしません。
   - 宛先がリポジトリのデフォルトブランチ（多くは `main`）の PR では、マージで issue が閉じるよう `Closes #N` の行も書きます（`issue: #N` だけでは閉じません）。1 つの issue を複数の PR に分けていて、まだ閉じたくないときは代わりに `Refs #N` と書きます。
   - 宛先がデフォルトブランチでない PR（`staging` 宛て、積み重ねた `feature/issue<M>` 宛てなど）には `Closes` を書きません（効かないため。閉じるのはリリース PR 側）。
