@@ -18,24 +18,44 @@ import { pathToFileURL } from 'node:url'
 
 const DEFAULT_TIMEOUT_MS = 5000
 
-/** 親から受け継いだ GIT_*（GIT_DIR・GIT_*PATHSPECS など）を外した環境 */
-function cleanGitEnv(env) {
+/**
+ * 親から受け継いだ、リポジトリの場所を決める変数だけを外した環境。
+ * GIT_CONFIG_PARAMETERS・GIT_CONFIG_COUNT/KEY_n/VALUE_n・GIT_SSH_COMMAND・GIT_ASKPASS などは残す
+ * （プロキシ・safe.directory・認証の設定を消さないため）。
+ */
+const GIT_LOCATION_VARS = new Set([
+  'GIT_DIR',
+  'GIT_WORK_TREE',
+  'GIT_INDEX_FILE',
+  'GIT_COMMON_DIR',
+  'GIT_OBJECT_DIRECTORY',
+  'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+  'GIT_NAMESPACE',
+  'GIT_CEILING_DIRECTORIES',
+  'GIT_DISCOVERY_ACROSS_FILESYSTEM',
+  'GIT_PREFIX',
+])
+
+export function cleanGitEnv(env) {
   const out = {}
   for (const [key, value] of Object.entries(env)) {
-    if (!key.startsWith('GIT_')) out[key] = value
+    if (!GIT_LOCATION_VARS.has(key)) out[key] = value
   }
   return out
 }
 
 /**
  * 設定から確かめるブランチ名の一覧（重複を除く）を出す。
+ * 名前の取り出しと比べ方は doctor（doctor-config.mjs の checkBranches）にそろえる（空文字だけを除き、trim しない）。
+ * 確かめ方は doctor と分けている。doctor は手元の追跡ブランチ（refs/remotes/origin/*）で見るが、
+ * init の時点ではまだ git fetch していないことがあるため、ここでは git ls-remote で origin に直接聞く。
  * @param {unknown} git config.git
  * @returns {string[]}
  */
 export function configuredBranches(git) {
   const names = []
   const add = (v) => {
-    if (typeof v === 'string' && v.trim() !== '' && !names.includes(v.trim())) names.push(v.trim())
+    if (typeof v === 'string' && v !== '' && !names.includes(v)) names.push(v)
   }
   if (git && typeof git === 'object') {
     add(git.defaultBaseBranch)
@@ -53,7 +73,7 @@ export function parseHeads(output) {
   const heads = new Set()
   for (const line of String(output).split('\n')) {
     const ref = line.split('\t')[1]
-    if (ref && ref.startsWith('refs/heads/')) heads.add(ref.slice('refs/heads/'.length).trim())
+    if (ref && ref.startsWith('refs/heads/')) heads.add(ref.slice('refs/heads/'.length).replace(/\r$/, ''))
   }
   return heads
 }
@@ -141,6 +161,7 @@ export async function checkRemoteBranches(root, options = {}) {
 async function main(argv) {
   const root = argv[0]
   if (!root) return
+  // SFK_INIT_LS_REMOTE_TIMEOUT_MS はテスト用（時間切れの扱いを短い時間で確かめるため）。ふだんは設定しない
   const timeoutMs = Number(process.env.SFK_INIT_LS_REMOTE_TIMEOUT_MS) > 0 ? Number(process.env.SFK_INIT_LS_REMOTE_TIMEOUT_MS) : DEFAULT_TIMEOUT_MS
   const r = await checkRemoteBranches(root, { timeoutMs })
   if (r.status === 'missing') {

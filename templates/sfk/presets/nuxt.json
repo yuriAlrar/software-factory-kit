@@ -22,11 +22,11 @@
     }
   },
   "commands": {
-    "test": "npx vitest run",
-    "testChanged": "npx vitest run --changed",
+    "test": "npx --no vitest run",
+    "testChanged": "npx --no vitest run --changed",
     "lint": "npm run lint",
     "typecheck": "npm run typecheck",
-    "preCommitTest": "npx vitest run",
+    "preCommitTest": "npx --no vitest run",
     "testWatchPaths": [
       "app",
       "server",

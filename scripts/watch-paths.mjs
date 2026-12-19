@@ -9,7 +9,7 @@
  *   パターンだけ・存在しないパスだけを残すと、実際のソースの変更でテストが流れなくなるため。
  *
  * 使い方: node watch-paths.mjs <導入先のルート>
- * 失敗しても init を止めない（読めない・書けないときは何もせず 0 で終わる）。
+ * 失敗しても init を止めない（読めないときは何もせず、書けないときは 1 行知らせて 0 で終わる）。
  */
 import fs from 'node:fs'
 import path from 'node:path'
@@ -21,7 +21,34 @@ export function isWatchPattern(entry) {
 }
 
 /**
- * testWatchPaths の候補を、root に実在するものだけに絞る。
+ * testWatchPaths の 1 要素を判定する（init の絞り込みと doctor の診断で同じ判定を使う）。
+ * 前後の空白は外した値で判定する。
+ * - `ignored`: 文字列でない・空白だけ
+ * - `pattern`: `*`・`?`・`[` を含む、または `:` で始まる（実在を確かめない）
+ * - `outside`: 絶対パス・`..` の区切りを含む（ルートの外を指しうる）
+ * - `present`: ルートに実在する（lstat。壊れたシンボリックリンクも在るとみなす。git はリンク自体を追跡するため）
+ * - `missing`: 実在しない
+ * @param {string} root 導入先のルート
+ * @param {unknown} entry testWatchPaths の要素
+ * @returns {{ kind: 'ignored' | 'pattern' | 'outside' | 'present' | 'missing', value: string }}
+ */
+export function classifyWatchPath(root, entry) {
+  if (typeof entry !== 'string' || entry.trim() === '') return { kind: 'ignored', value: '' }
+  const value = entry.trim()
+  if (isWatchPattern(value)) return { kind: 'pattern', value }
+  const rel = value.replace(/^(\.\/)+/, '').replace(/\/+$/, '')
+  if (rel === '' || path.isAbsolute(rel) || rel.split('/').includes('..')) return { kind: 'outside', value }
+  try {
+    fs.lstatSync(path.join(root, rel))
+    return { kind: 'present', value }
+  }
+  catch {
+    return { kind: 'missing', value }
+  }
+}
+
+/**
+ * testWatchPaths の候補を、root に実在するものだけに絞る（前後の空白は外した値で残す）。
  * @param {string} root 導入先のルート
  * @param {unknown} entries testWatchPaths の値
  * @returns {{ paths: string[], kept: string[], dropped: string[], patterns: string[] }}
@@ -30,31 +57,24 @@ export function pruneWatchPaths(root, entries) {
   const kept = []
   const dropped = []
   const patterns = []
+  const ordered = []
   if (!Array.isArray(entries)) return { paths: [], kept, dropped, patterns }
   for (const entry of entries) {
-    if (typeof entry !== 'string' || entry.trim() === '') continue
-    if (isWatchPattern(entry)) {
-      patterns.push(entry)
-      continue
+    const { kind, value } = classifyWatchPath(root, entry)
+    if (kind === 'ignored') continue
+    if (kind === 'pattern') {
+      patterns.push(value)
+      ordered.push(value)
     }
-    const rel = entry.trim().replace(/^(\.\/)+/, '').replace(/\/+$/, '')
-    // ルートの外を指すもの（絶対パス・`..` の区切り）は監視の候補にしない
-    if (rel === '' || path.isAbsolute(rel) || rel.split('/').includes('..')) {
-      dropped.push(entry)
-      continue
+    else if (kind === 'present') {
+      kept.push(value)
+      ordered.push(value)
     }
-    let exists = false
-    try {
-      fs.lstatSync(path.join(root, rel))
-      exists = true
+    else {
+      dropped.push(value)
     }
-    catch {
-      exists = false
-    }
-    if (exists) kept.push(entry)
-    else dropped.push(entry)
   }
-  const paths = kept.length > 0 ? entries.filter(e => kept.includes(e) || patterns.includes(e)) : []
+  const paths = kept.length > 0 ? ordered : []
   return { paths, kept, dropped, patterns }
 }
 
@@ -75,12 +95,13 @@ function main(argv) {
   const entries = config?.commands?.testWatchPaths
   if (!Array.isArray(entries) || entries.length === 0) return 0
   const result = pruneWatchPaths(root, entries)
-  if (result.dropped.length === 0 && result.paths.length === entries.length) return 0
+  if (JSON.stringify(result.paths) === JSON.stringify(entries)) return 0
   config.commands.testWatchPaths = result.paths
   try {
     fs.writeFileSync(file, `${JSON.stringify(config, null, 2)}\n`)
   }
-  catch {
+  catch (error) {
+    process.stderr.write(`[sfk init] 警告: commands.testWatchPaths を絞れませんでした（.sfk/config.json に書き込めない: ${error.code || error.message}）\n`)
     return 0
   }
   if (result.paths.length === 0) {

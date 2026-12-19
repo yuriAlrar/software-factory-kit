@@ -82,6 +82,34 @@ describe('#3 R4 init のときの宛先・リリースブランチの確認', ()
     assert.doesNotMatch(r.stderr, /origin に無いブランチ/)
   })
 
+  it('親から受け継いだ git の設定（GIT_CONFIG_COUNT など）は ls-remote に効き、リポジトリの場所（GIT_DIR）は外す', () => {
+    const { repo, env, base } = setup(['main', 'stg'])
+    const marker = path.join(base, 'uploadpack.called')
+    const wrapper = path.join(base, 'wrap-upload-pack.sh')
+    fs.writeFileSync(wrapper, `#!/bin/sh\n: > '${marker}'\nexec git-upload-pack "$@"\n`, { mode: 0o755 })
+    const r = runInit(repo, 'nuxt', {
+      ...env,
+      GIT_CONFIG_COUNT: '1',
+      GIT_CONFIG_KEY_0: 'remote.origin.uploadpack',
+      GIT_CONFIG_VALUE_0: wrapper,
+      GIT_DIR: path.join(base, 'no-such-dir.git'),
+    })
+    assert.equal(r.status, 0, r.stderr)
+    assert.ok(fs.existsSync(marker), 'GIT_CONFIG_* で渡した uploadpack が使われること')
+    assert.match(r.stderr, /origin に無いブランチ.*staging/, 'GIT_DIR を外して導入先の origin を見ること')
+  })
+
+  it('ブランチ名は doctor と同じく trim せずに比べる（前後に空白がある名前は origin に無い）', () => {
+    const { repo, env } = setup(['main'])
+    fs.mkdirSync(path.join(repo, '.sfk'))
+    fs.writeFileSync(path.join(repo, '.sfk/config.json'), JSON.stringify({ git: { defaultBaseBranch: ' main', releaseBranches: ['main', ''] } }))
+    const r = runInit(repo, 'nuxt', env)
+    assert.equal(r.status, 0, r.stderr)
+    assert.match(r.stderr, /origin に無いブランチがあります:  main\n/)
+  })
+
+  // 時間上限を 1 秒にし、30 秒眠る upload-pack で確かめる。15 秒未満で終われば打ち切りが効いている
+  // （上限の 1 秒から 15 秒までの遅れは見分けないが、上限が効かず 30 秒待つ不具合は検出できる）。
   it('ls-remote が時間上限を超えたら打ち切って先へ進み、子プロセスを残さない', () => {
     const { repo, env, base } = setup(['main'])
     const pidFile = path.join(base, 'hang.pid')
