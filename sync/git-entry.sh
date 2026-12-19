@@ -33,6 +33,10 @@ PJ_COMMENT='# --- プロジェクト固有（.sfk/config.json の worktree.inclu
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd -P)
 KIT_DIR=$(cd "$SCRIPT_DIR/.." && pwd -P)
 
+# git 管理下かの判定（sfk_git_tracked。#69 R2）。読めないときは何もしない（フェイルオープン）
+# shellcheck source=sync/git-tracked.sh
+. "${SCRIPT_DIR}/git-tracked.sh" 2>/dev/null || exit 0
+
 [ -n "$PROJECT_ROOT_ARG" ] && [ -d "$PROJECT_ROOT_ARG" ] || exit 0
 ROOT=$(cd "$PROJECT_ROOT_ARG" && pwd -P) || exit 0
 
@@ -204,7 +208,7 @@ do_include() {
   [ -f "$tpl" ] || return 0
   local dst="${ROOT}/.worktreeinclude"
   # 追跡済みなら PJ が管理する
-  if git -C "$ROOT" ls-files --error-unmatch ".worktreeinclude" >/dev/null 2>&1; then
+  if sfk_git_tracked "$ROOT" ".worktreeinclude" >/dev/null; then
     return 0
   fi
   local tmp="${ROOT}/.sfk/.worktreeinclude.tmp.$$"
@@ -260,9 +264,7 @@ copy_one() {
   { [ -e "$dst" ] || [ -L "$dst" ]; } && return 0
 
   # 追跡されていない（誤ってコミットされない）かつ gitignore 対象のときだけ
-  local tracked
-  tracked=$(git --literal-pathspecs -C "$ROOT" ls-files -- "$rel" 2>/dev/null | head -1)
-  [ -z "$tracked" ] || return 0
+  sfk_git_tracked "$ROOT" "$rel" >/dev/null && return 0
   if [ "$is_dir" -eq 1 ]; then
     git -C "$ROOT" check-ignore -q -- "${rel}/" 2>/dev/null || return 0
   else

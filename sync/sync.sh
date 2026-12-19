@@ -366,7 +366,7 @@ deploy_from_source() {
     return 0
   fi
 
-  if bash "$deploy_script" "$src_dir" "$PROJECT_ROOT" "$stamp" "$KIT_VERSION"; then
+  if SFK_SYNC_QUIET="$QUIET" bash "$deploy_script" "$src_dir" "$PROJECT_ROOT" "$stamp" "$KIT_VERSION"; then
     local ver="$KIT_VERSION"
     if [ -z "$PREV_STAMP" ]; then
       log "初回展開しました（${ver} / ${stamp}）。"

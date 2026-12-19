@@ -6,6 +6,10 @@ set -eu
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd -P)
 KIT_ROOT=$(cd "$SCRIPT_DIR/.." && pwd -P)
 
+# git 管理下かの判定（sfk_git_tracked。#69 R2）
+# shellcheck source=sync/git-tracked.sh
+. "${SCRIPT_DIR}/git-tracked.sh"
+
 PRESET="default"
 REPO="yuriAlrar/software-factory-kit"
 REF="main"
@@ -97,7 +101,7 @@ if [ -f "${TARGET_DIR}/.sfk/.manifest" ] && command -v git >/dev/null 2>&1 && gi
     tracked_files=()
     while IFS= read -r t; do
       [ -n "$t" ] && tracked_files+=("$t")
-    done < <(git -C "$TARGET_DIR" ls-files -- "${manifest_files[@]}" 2>/dev/null || true)
+    done < <(sfk_git_tracked "$TARGET_DIR" "${manifest_files[@]}" || true)
     if [ "${#tracked_files[@]}" -gt 0 ]; then
       echo "" >&2
       echo "[sfk init] 警告: 自動同期対象のファイルが Git 追跡されたまま残っています（${#tracked_files[@]} 件）。" >&2

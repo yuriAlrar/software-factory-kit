@@ -102,16 +102,30 @@ if [ -d "${KIT_DEST}/templates/githooks" ]; then
   done < <(find "${KIT_DEST}/templates/githooks" -maxdepth 1 -type f | sort)
 fi
 
-# git が追跡しているか（git が無い・git リポジトリでないときは追跡なし扱い）
+# git が追跡しているか（判定は sync/git-tracked.sh の 1 か所。#69 R2。
+# git が無い・git リポジトリでないときは追跡なし扱い）
+# shellcheck source=sync/git-tracked.sh
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/git-tracked.sh"
 is_git_tracked() {
-  command -v git >/dev/null 2>&1 || return 1
-  git --literal-pathspecs -C "$TARGET_DIR" ls-files --error-unmatch -- "$1" >/dev/null 2>&1
+  sfk_git_tracked "$TARGET_DIR" "$1" >/dev/null
+}
+
+# git 管理下のため置き換えずに残したファイル（#69 R1。最後に 1 行で知らせる）
+kept_tracked=()
+note_kept() {
+  local k
+  for k in "${kept_tracked[@]+"${kept_tracked[@]}"}"; do
+    [ "$k" = "$1" ] && return 0
+  done
+  kept_tracked+=("$1")
 }
 
 # 4. .worktreeinclude が Git 追跡されていない場合は自動同期で配置（追跡済みなら PJ 側を尊重し、
 #    新しいマニフェストにも載せない。#66 R2）
 if [ -f "${KIT_DEST}/templates/claude/worktreeinclude" ]; then
-  if ! is_git_tracked ".worktreeinclude"; then
+  if is_git_tracked ".worktreeinclude"; then
+    note_kept ".worktreeinclude"
+  else
     deploy_file "${KIT_DEST}/templates/claude/worktreeinclude" ".worktreeinclude"
   fi
 fi
@@ -124,6 +138,7 @@ if [ -f "$MANIFEST" ]; then
     [ -z "$old_rel" ] && continue
     if ! grep -Fxq "$old_rel" "$MANIFEST_NEW"; then
       if is_git_tracked "$old_rel"; then
+        note_kept "$old_rel"
         continue
       fi
       rm -f "${TARGET_DIR}/${old_rel}"
@@ -137,6 +152,14 @@ if [ -f "$MANIFEST" ]; then
 fi
 
 mv "$MANIFEST_NEW" "$MANIFEST"
+
+# 残したファイルを 1 行で知らせる（#69 R1）。sync.sh --quiet のとき（SFK_SYNC_QUIET=1）は、
+# sync.sh のほかの警告と同じく出さない。
+if [ "${#kept_tracked[@]}" -gt 0 ] && [ "${SFK_SYNC_QUIET:-0}" != "1" ]; then
+  kept_list=$(printf '%s, ' "${kept_tracked[@]}")
+  kept_list="${kept_list%, }"
+  echo "[sfk] git 管理下のため置き換えずに残しました: ${kept_list}（git rm --cached で管理から外すと sfk の更新を受けられます）" >&2
+fi
 
 # 6. 適用済みバージョン情報を記録
 # 版の正本は版のタグ。VERSION の中身は版として使わない（展開済みの目印）

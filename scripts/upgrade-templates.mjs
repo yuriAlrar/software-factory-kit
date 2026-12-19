@@ -182,8 +182,12 @@ export function mergeVscodeTasks(existing, template) {
   return { value: result, changed }
 }
 
+// git 管理下かの判定は sync/git-tracked.sh（sfk_git_tracked）の 1 か所にまとめている（#69 R2）。
+// このファイルと同じキットのものを使う。読めない・bash が無いときは追跡なしとして扱う。
+const GIT_TRACKED_SH = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'sync', 'git-tracked.sh')
+
 function isTracked(projectRoot, rel) {
-  const res = spawnSync('git', ['-C', projectRoot, 'ls-files', '--error-unmatch', rel], { encoding: 'utf8' })
+  const res = spawnSync('bash', [GIT_TRACKED_SH, projectRoot, rel], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 30000 })
   return res.status === 0
 }
 
