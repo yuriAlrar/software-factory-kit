@@ -104,9 +104,11 @@ if [ "$sub" = "ls-remote" ]; then
         printf 'gitc %s=%s\\n' "\${!k}" "\${!v}" >> "$D/calls.log"; n=$((n+1))
       done
       if [ -e "$D/tags_sleep" ]; then
-        # 眠りは exec する（親を止めれば止まる）。印は pid だけ: 打ち切りで止められたなら、あとでこの pid が無い
+        # 眠りは exec する（親を止めれば止まる）。印は 2 つ: pid（打ち切りで止められたなら、あとでこの pid が無い）と、
+        # 眠り切ったときだけ残す tags_slept（打ち切りで止められたなら残らない。負荷で時間が延びても、眠りの長さとの比べで判定できる）
         echo $$ > "$D/tags_pid"
-        exec sleep "$(cat "$D/tags_sleep")" >/dev/null 2>&1 </dev/null
+        exec "$NODE_BIN" -e 'setTimeout(() => require("fs").writeFileSync(process.argv[1], ""), Number(process.argv[2]) * 1000)' \
+          "$D/tags_slept" "$(cat "$D/tags_sleep")" >/dev/null 2>&1 </dev/null
       fi
       if [ -e "$D/tags_fail" ]; then
         "$NODE_BIN" -e 'console.log(Date.now())' > "$D/tags_exit_ms"
@@ -175,7 +177,9 @@ export function makeNet() {
     reset: () => w('calls.log', ''),
     // 眠る偽 git の印: 始まった（pid が残る）
     started: () => fs.existsSync(path.join(dir, 'tags_pid')),
-    // 眠る偽 git（exec した sleep）がまだ生きているか。打ち切りで止められたなら false
+    // 眠る偽 git が眠り切った（打ち切られずに tagsSleep の秒数を過ごした）
+    slept: () => fs.existsSync(path.join(dir, 'tags_slept')),
+    // 眠る偽 git（exec した node の眠り）がまだ生きているか。打ち切りで止められたなら false
     sleeperAlive() {
       const f = path.join(dir, 'tags_pid')
       if (!fs.existsSync(f)) return false
