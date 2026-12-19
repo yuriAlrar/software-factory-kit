@@ -111,4 +111,47 @@ if [ -f "${TARGET_DIR}/.sfk/.manifest" ] && command -v git >/dev/null 2>&1 && gi
   fi
 fi
 
+# 6. PJ にコミットすべきファイルの一覧とコミットの案内（#5）
+#    シムが未コミットのままだと、git worktree・CI・ほかの開発者の手元でフックや同期が黙って効かない
+if [ -f "${KIT_ROOT}/harness/hooks/lib/common.sh" ]; then
+  # shellcheck source=../harness/hooks/lib/common.sh
+  . "${KIT_ROOT}/harness/hooks/lib/common.sh"
+  commit_files=()
+  if command -v git >/dev/null 2>&1 && git -C "$TARGET_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    in_git=1
+    # 追跡していないもの、と追跡していて差分があるもの（init が書き足した .gitignore・設定のマージなど）
+    while IFS= read -r rel; do
+      [ -n "$rel" ] && commit_files+=("$rel")
+    done < <(sfk_untracked_shim_paths "$TARGET_DIR" || true)
+    # （status の出力はリポジトリのトップからの相対なので、1 件ずつ差分の有無だけを見る）
+    while IFS= read -r rel; do
+      [ -e "${TARGET_DIR}/${rel}" ] || continue
+      case " ${commit_files[*]-} " in *" ${rel} "*) continue ;; esac
+      if [ -n "$(git --literal-pathspecs -C "$TARGET_DIR" status --porcelain=v1 --untracked-files=no -- "$rel" 2>/dev/null || true)" ]; then
+        commit_files+=("$rel")
+      fi
+    done < <(sfk_committed_shim_paths)
+  else
+    in_git=0
+    while IFS= read -r rel; do
+      [ -e "${TARGET_DIR}/${rel}" ] && commit_files+=("$rel")
+    done < <(sfk_committed_shim_paths)
+  fi
+  if [ "${#commit_files[@]}" -gt 0 ]; then
+    echo ""
+    echo "[sfk init] 次のファイルを PJ のリポジトリにコミットしてください（${#commit_files[@]} 件）:"
+    for rel in "${commit_files[@]}"; do
+      echo "  - ${rel}"
+    done
+    echo "  コミットしないと、git worktree・CI・ほかの開発者の手元にはこれらが無く、フックや同期が黙って効きません。"
+    if [ "$in_git" -eq 1 ]; then
+      echo "  $(sfk_git_add_command "$TARGET_DIR" "${commit_files[@]}")"
+      echo "  のあとコミットします（issue の無い導入作業なら、メッセージの本文に No-Issue: <理由> の行を書きます）。"
+    else
+      echo "  git のリポジトリにしたうえで、これらをコミットしてください。"
+    fi
+    echo ""
+  fi
+fi
+
 echo "[sfk init] 完了しました。診断するには ./.sfk/sfk doctor を実行してください。"

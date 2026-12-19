@@ -1,0 +1,125 @@
+// #5 R1: doctor が、PJ にコミットすべきシムが git で追跡されているか（git ls-files）を確かめる。
+// 期待値は issue #5 の本文（R1・受け入れ条件）から決めている。
+import assert from 'node:assert/strict'
+import { execFileSync, spawnSync } from 'node:child_process'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { afterEach, describe, it } from 'node:test'
+
+const KIT_ROOT = path.resolve(import.meta.dirname, '..')
+const SFK_BIN = path.join(KIT_ROOT, 'bin/sfk')
+const BASH = ['/bin/bash', '/usr/bin/bash'].find(p => fs.existsSync(p)) ?? 'bash'
+const tempDirs = []
+
+afterEach(() => {
+  while (tempDirs.length > 0) fs.rmSync(tempDirs.pop(), { recursive: true, force: true })
+})
+
+/** 親の GIT_*・SFK_*・CLAUDE_*・GH_* を除いた環境 */
+function cleanEnv(extra = {}) {
+  const env = {}
+  for (const [k, v] of Object.entries(process.env)) {
+    if (!/^(GIT_|SFK_|CLAUDE_|CLAUDECODE$|GH_|GITHUB_TOKEN$)/.test(k)) env[k] = v
+  }
+  return { ...env, SFK_OFFLINE: '1', ...extra }
+}
+
+function makeTempDir(prefix) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix))
+  tempDirs.push(dir)
+  return dir
+}
+
+function git(repo, args) {
+  return execFileSync('git', args, { cwd: repo, env: cleanEnv(), encoding: 'utf8', stdio: 'pipe' })
+}
+
+function writeFile(root, rel, content) {
+  fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true })
+  fs.writeFileSync(path.join(root, rel), content)
+}
+
+/** シムを一部置いた導入先（Wiki は見ない設定） */
+function makeProject({ gitRepo = true } = {}) {
+  const root = makeTempDir('sfk-shim5-')
+  if (gitRepo) {
+    git(root, ['init', '-q', '-b', 'main'])
+    git(root, ['config', 'user.email', 't@example.com'])
+    git(root, ['config', 'user.name', 'T'])
+    writeFile(root, 'README', 'x\n')
+    git(root, ['add', 'README'])
+    git(root, ['commit', '-q', '-m', 'init'])
+  }
+  writeFile(root, '.sfk/config.json', JSON.stringify({ wiki: { enabled: false } }))
+  writeFile(root, '.sfk/sync.sh', '#!/bin/bash\n')
+  writeFile(root, 'orca.yaml', 'scripts: {}\n')
+  return root
+}
+
+function doctor(root) {
+  const r = spawnSync(BASH, [SFK_BIN, 'doctor'], { cwd: root, env: cleanEnv({ SFK_PROJECT_ROOT: root }), encoding: 'utf8', timeout: 60000 })
+  return { out: r.stdout, code: r.status }
+}
+
+/** 追跡の確認の WARN ブロック（WARN 行と続く字下げ行） */
+function shimBlock(out) {
+  const lines = out.split('\n')
+  const i = lines.findIndex(l => l.includes('[WARN] PJ にコミットすべきシムが git で追跡されていません'))
+  if (i < 0) return null
+  const block = [lines[i]]
+  for (let j = i + 1; j < lines.length && /^ {9}\S/.test(lines[j]); j++) block.push(lines[j])
+  return block.join('\n')
+}
+
+describe('#5 R1 doctor: シムの git 追跡', () => {
+  it('#5 R1: 未追跡のシムがあると WARN になり、その一覧とコミットを促す一文・git add のコマンドを出す', () => {
+    const root = makeProject()
+    const r = doctor(root)
+    const block = shimBlock(r.out)
+    assert.ok(block, r.out)
+    assert.match(block, /（3 件）/)
+    for (const rel of ['.sfk/config.json', '.sfk/sync.sh', 'orca.yaml']) assert.match(block, new RegExp(`- ${rel.replace(/\./g, '\\.')}$`, 'm'))
+    assert.match(block, /コミットしてください/)
+    assert.match(block, /git add -- .*\.sfk\/config\.json/)
+    // 置いていないシムは挙げない
+    assert.doesNotMatch(block, /\.sfk\/run-hook\.sh|\.claude\/settings\.json/)
+  })
+
+  it('#5 受け入れ条件: コミットしたあとは OK になる', () => {
+    const root = makeProject()
+    assert.ok(shimBlock(doctor(root).out))
+    git(root, ['add', '-A'])
+    git(root, ['commit', '-q', '-m', 'add shims'])
+    const r = doctor(root)
+    assert.equal(shimBlock(r.out), null, r.out)
+    assert.match(r.out, /\[OK\] {3}PJ にコミットすべきシムは git で追跡されています/)
+  })
+
+  it('#5 R1: 一部だけ追跡しているときは、未追跡のものだけを挙げる', () => {
+    const root = makeProject()
+    git(root, ['add', '.sfk/config.json'])
+    git(root, ['commit', '-q', '-m', 'config'])
+    const block = shimBlock(doctor(root).out)
+    assert.ok(block)
+    assert.match(block, /（2 件）/)
+    assert.doesNotMatch(block, /config\.json/)
+  })
+
+  it('#5 R1: .gitignore で除外されたシムは、その旨を添え、git add に -f を付けて案内する', () => {
+    const root = makeProject()
+    writeFile(root, '.vscode/tasks.json', '{}\n')
+    writeFile(root, '.gitignore', '.vscode/\n')
+    const block = shimBlock(doctor(root).out)
+    assert.ok(block)
+    assert.match(block, /- \.vscode\/tasks\.json（\.gitignore で除外されています）/)
+    assert.match(block, /git add -f -- /)
+  })
+
+  it('#5 R1: git のリポジトリでないときは、追跡の確認を飛ばす（OK も WARN も出さず、doctor は最後まで流れる）', () => {
+    const root = makeProject({ gitRepo: false })
+    const r = doctor(root)
+    assert.doesNotMatch(r.out, /PJ にコミットすべきシム/)
+    assert.match(r.out, /--- 結果: OK \d+ \/ WARN \d+ \/ NG 0 ---/)
+  })
+})

@@ -192,6 +192,35 @@ check_protected_paths_config() {
   fi
 }
 
+# doctor 用: PJ にコミットすべきシムが git で追跡されているかの確認（#5）。ok / warn のカウンタを更新する。
+# git のリポジトリでないときは確かめない。
+check_shims_committed() {
+  local untracked p
+  untracked=$(sfk_untracked_shim_paths "$PROJECT_ROOT") || return 0
+  if [ -z "$untracked" ]; then
+    echo "  [OK]   PJ にコミットすべきシムは git で追跡されています"
+    ok=$((ok + 1))
+    return 0
+  fi
+  local -a files=()
+  while IFS= read -r p; do
+    [ -n "$p" ] && files+=("$p")
+  done <<< "$untracked"
+  local ignored
+  ignored=$(sfk_ignored_paths "$PROJECT_ROOT" "${files[@]}")
+  echo "  [WARN] PJ にコミットすべきシムが git で追跡されていません（${#files[@]} 件）:"
+  for p in "${files[@]}"; do
+    if printf '%s\n' "$ignored" | grep -Fxq -- "$p"; then
+      echo "         - ${p}（.gitignore で除外されています）"
+    else
+      echo "         - ${p}"
+    fi
+  done
+  echo "         コミットしないと、git worktree・CI・ほかの開発者の手元にはこれらが無く、フックや同期が黙って効きません。コミットしてください:"
+  echo "         $(sfk_git_add_command "$PROJECT_ROOT" "${files[@]}")"
+  warn=$((warn + 1))
+}
+
 # node を探すだけで、見つからなくても終了しない（診断など、無くても続けたい処理用）
 try_node() {
   if command -v node >/dev/null 2>&1; then
@@ -526,6 +555,9 @@ FINDINGS_EOF
         ok=$((ok + 1))
       fi
     fi
+
+    # PJ にコミットすべきシムの git 追跡（#5）
+    check_shims_committed
 
     # 依存ディレクトリ（worktree 共有）の診断（#35）
     # node 検出はフック側（sfk_ensure_node）と揃え、nvm 経由の node しか無い環境でも省略されないようにする

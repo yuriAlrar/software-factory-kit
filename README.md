@@ -78,6 +78,8 @@ curl -fsSL https://raw.githubusercontent.com/yuriAlrar/software-factory-kit/main
 ./.sfk/sfk wiki item <ID>...   # Wiki 写しの観点ページから `### <ID>` の項目だけを抜き出す
 ```
 
+`doctor` は、PJ にコミットすべきシム（`.sfk/config.json`・`.sfk/{sfk,sync.sh,run-hook.sh}`・`.claude/settings.json`・`.agents/{hooks,skills}.json`・`.vscode/tasks.json`・`orca.yaml`・`.github/` のテンプレート・`docs/agents/`・`.gitignore`）が git で追跡されているかも確かめ、置かれているのに未追跡なら `[WARN]` とコミットのための `git add` のコマンドを出します（git のリポジトリでないときは確かめません）。`init` も最後に、コミットすべきファイルの一覧を出します。
+
 ## ナレッジとフィードバックの循環
 
 - **レビュー観点**: 各プロジェクトの GitHub Wiki（`Review-knowledge`）に蓄積し、複数 PJ で共通する観点は定期的に `sfk` 側へ吸い上げて還元します。

@@ -251,3 +251,64 @@ sfk_commit_hook_ok() {
   dir=$(sfk_git_hooks_dir "$1") || return 1
   [ -x "${dir}/commit-msg" ] && sfk_hook_is_sfk "${dir}/commit-msg"
 }
+
+# init がシムとして置き、PJ にコミットすべきファイルを 1 行 1 件で出力する（#5）。
+# 一覧は scripts/upgrade-templates.mjs が置くもの（シム・JSON 設定・無ければ補完するテンプレート・.gitignore）と
+# sync/init.sh が作る .sfk/config.json に合わせる。自動同期のもの（.sfk/kit/・.sfk/.githooks/・.worktreeinclude など）は含めない。
+sfk_committed_shim_paths() {
+  printf '%s\n' \
+    .sfk/config.json \
+    .sfk/sfk \
+    .sfk/sync.sh \
+    .sfk/run-hook.sh \
+    .claude/settings.json \
+    .agents/hooks.json \
+    .agents/skills.json \
+    .vscode/tasks.json \
+    orca.yaml \
+    .github/ISSUE_TEMPLATE/feature.yml \
+    .github/workflows/sfk-policy.yml \
+    docs/agents/issue-tracker.md \
+    docs/agents/domain.md \
+    .gitignore
+}
+
+# 引数 $1: PJ のルート。sfk_committed_shim_paths のうち、ルートにあるのに git が追跡していない（git ls-files に出ない）
+# ものを 1 行 1 件で出力する（#5）。無いファイルは数えない（有無は doctor のほかの項目が見る）。
+# git のリポジトリでない・git が無いときは何も出さずに 1 を返す。
+sfk_untracked_shim_paths() {
+  local root="${1:-${SFK_PROJECT_ROOT:-.}}" rel tracked
+  command -v git >/dev/null 2>&1 || return 1
+  git -C "$root" rev-parse --is-inside-work-tree >/dev/null 2>&1 || return 1
+  local -a present=()
+  while IFS= read -r rel; do
+    [ -e "${root}/${rel}" ] && present+=("$rel")
+  done < <(sfk_committed_shim_paths)
+  [ "${#present[@]}" -gt 0 ] || return 0
+  # ls-files の出力は -C のディレクトリからの相対（ルートがリポジトリのサブディレクトリでも rel とそろう）
+  tracked=$(git --literal-pathspecs -C "$root" ls-files -- "${present[@]}" 2>/dev/null) || return 0
+  for rel in "${present[@]}"; do
+    printf '%s\n' "$tracked" | grep -Fxq -- "$rel" || printf '%s\n' "$rel"
+  done
+  return 0
+}
+
+# 引数 $1: PJ のルート、$2 以降: パス。.gitignore で除外されているもの（git add に -f が要るもの）を 1 行 1 件で出力する。
+sfk_ignored_paths() {
+  local root="$1"
+  shift
+  [ "$#" -gt 0 ] || return 0
+  git -C "$root" check-ignore -- "$@" 2>/dev/null || true
+}
+
+# 引数 $1: PJ のルート、$2 以降: パス。コミットするための git add のコマンドを 1 行で出力する（除外中のものがあれば -f を付ける）。
+sfk_git_add_command() {
+  local root="$1" p force=""
+  shift
+  [ -n "$(sfk_ignored_paths "$root" "$@")" ] && force=" -f"
+  printf 'git add%s --' "$force"
+  for p in "$@"; do
+    printf ' %q' "$p"
+  done
+  printf '\n'
+}
