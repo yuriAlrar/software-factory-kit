@@ -42,6 +42,9 @@
 # 全テスト実行（外部依存ゼロ・約 10 秒）
 npm test
 
+# CI に近い条件で全件テスト（HOME・git のグローバル設定・PATH を手元から切り離す）
+npm run test:ci-like
+
 # 個別テスト実行
 node --test tests/hooks.test.mjs
 
@@ -66,4 +69,8 @@ find . -name '*.json' -not -path './.git/*' -not -path './.sfk/*' -exec sh -c 'j
 - **シェルのガードは判定できない構文を拒否側に倒す**: 自前のシェル解析（`guard-command.mjs` 等）で作業ディレクトリや対象パスを決めきれない構文（解決できない `cd`、予約語・`{ }`・`case`・コメントなど対応が確かでない形）は、許可ではなく拒否側に倒す。誤検知を減らす除外を足すときは、先に issue の仕様を直す。
 - **実行権限**: 新規追加した `.sh`・`bin/sfk`・`templates/sfk/{sfk,run-hook.sh}`・`templates/githooks/*`・`scripts/**/*.mjs` には `chmod +x` を付与する。
 - **テストの隔離**: テストでは一時ディレクトリと `SFK_LOCAL_SOURCE` / `SFK_CACHE_DIR` / `SFK_OFFLINE` を使い、開発者の `$HOME/.cache` や実 GitHub ネットワークに依存させない。親プロセスの `GIT_*` 環境変数も除去する。
+  - git の作者は、一時リポジトリのローカル設定（`git config --local`）か `GIT_AUTHOR_*`・`GIT_COMMITTER_*` で決める。グローバル設定や `GIT_CONFIG_*` に頼らない（#62: `sfk commit` は `GIT_CONFIG*` を外すので作者が消え、`~/.gitconfig` に作者がある手元だけ通った）。
+  - コマンドを隠すときは、置き場のディレクトリごと PATH から外さない。隠すコマンド以外をリンクした一時ディレクトリを使う（#4: ubuntu は `gh` と `bash` が同じ `/usr/bin` にあり、`bash` まで消えた）。
+  - macOS の `bash` は 3.2、CI は 5。NUL を含む内容を `$(…)` で読むと bash 5 だけが標準エラーに警告を出すなど、標準エラーや細かい挙動が変わる。
+  - 新しいテストを書いたら `npm run test:ci-like` で 1 回流す。HOME・`XDG_CONFIG_HOME` を空の一時ディレクトリ（`.gitconfig` は `user.useConfigOnly=true` だけ）にし、`GIT_CONFIG_NOSYSTEM=1`、親の `GIT_*`・`SFK_*` 等を外し、PATH を 1 つの一時ディレクトリにまとめ、bash 5 があればそれを使って `npm test` を流す（`--` の後に任意のコマンドも渡せる）。
 - **SHA-256 リポジトリ**: 本リポジトリは Git SHA-256 オブジェクト形式のため、GitHub Actions では `actions/checkout` を直接本リポジトリへ使わず、`git init --object-format=sha256` または `archive/<ref>.tar.gz` 取得を使う。
