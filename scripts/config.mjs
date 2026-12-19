@@ -29,6 +29,7 @@ export const DEFAULT_CONFIG = Object.freeze({
     defaultBaseBranch: 'main',
     releaseBranches: ['main', 'staging'],
     issueBranch: '^feature/issue(\\d+)$',
+    prReviewers: [],
     trailers: {
       noIssue: 'No-Issue',
       specUnchanged: 'Spec-Unchanged',
