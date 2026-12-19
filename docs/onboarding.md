@@ -114,5 +114,12 @@ git diff            # 差分を確認してコミット
 3. **旧フックの重複整理**
    - 非破壊マージにより、旧フック定義が `.claude/settings.json` や `.agents/hooks.json` に残る場合があります（`./.sfk/sfk doctor` が `sfk` 以外の併存フックを `[WARN]` で一覧表示します）。
    - `sfk` の `.sfk/run-hook.sh` と役割が重複する旧フックエントリおよび不要になった旧スクリプト（`.claude/hooks/*`・`.agents/hooks/*` 等）を手動で削除してください（PJ 固有の独自フックはそのまま残して問題ありません）。
+   - **参照を外したあとの旧フックの整理**: `.claude/settings.json`・`.agents/hooks.json` から旧フックの参照を外しても、スクリプト本体と旧 `.githooks/` はリポジトリに残ります。`./.sfk/sfk update` は PJ 固有のファイルを誤って消さないよう、これらを消しません。次の順で片付けます。
+     1. `./.sfk/sfk doctor` を実行します。次のものが残っていると `[WARN]` で一覧にし、消すコマンドを出します。
+        - どこからも参照されていない `.claude/hooks/*.sh`・`.agents/hooks/*.sh`（`.claude/settings.json`・`.claude/settings.local.json`・`.agents/hooks.json`・`.sfk/config.json`（`customCommitChecks` など）に `hooks/<名前>` の形で書かれたもの、およびそれらが名前で読み込むスクリプトは、参照されているとみなして挙げません）
+        - `.sfk/.githooks` の sfk のフックが中継から動いているのに残っている旧 `.githooks/`（git が `core.hooksPath` で `.githooks` を使っているあいだは挙げません。先にこのチェックリストの「`core.hooksPath` を設定する既存スクリプトの確認」に沿って外します）
+     2. doctor が見るのは上の 4 つの設定ファイルだけです。一覧のものが PJ 固有のフックとして使われていないことを、`package.json` のスクリプトや CI から呼んでいないかも含めて確かめます。
+     3. PJ のルートで、案内のコマンドを実行して消し、コミットします。追跡しているものは `git rm -r -- ':(literal)<パス>'...`（`[ ]` や `*` を含む名前でも、ほかのファイルに当たらない形）、追跡していないものは `rm -r -- '<パス>'...` です。git が見つからない・失敗して追跡を確かめられないものは、doctor が `git rm -r -- ':(literal)<パス>'` を 1 件ずつ案内します。先にそれを 1 件ずつ試し（追跡していないパスが混ざると、まとめて渡したコマンドは全体が止まります）、追跡していないと言われたものだけを `rm -r` で消します。
+     4. もう一度 `./.sfk/sfk doctor` を実行し、`[WARN]` が消えたことを確かめます。
 4. **`core.hooksPath` を設定する既存スクリプトの確認**
    - sfk の Git フックは共通フック置き場（`.git/hooks/`）の中継から動きます。`package.json` の `prepare` やセットアップスクリプトに `git config core.hooksPath .githooks`（や `.husky` 等）のような設定が残っていると、`core.hooksPath` が設定された時点で中継が使われなくなり、コミットの決まりが動きません（`./.sfk/sfk doctor` が `[WARN]`、エージェントのコミットも止まります）。`core.hooksPath` を設定するスクリプトは消してください。
