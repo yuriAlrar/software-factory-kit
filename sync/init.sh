@@ -51,6 +51,7 @@ echo "[sfk init] 導入先: ${TARGET_DIR}（プリセット: ${PRESET}）"
 mkdir -p "${TARGET_DIR}/.sfk"
 
 # 1. .sfk/config.json（既存があれば保護）
+CONFIG_CREATED=0
 if [ ! -f "${TARGET_DIR}/.sfk/config.json" ]; then
   preset_file="${TPL}/sfk/presets/${PRESET}.json"
   [ ! -f "$preset_file" ] && preset_file="${TPL}/sfk/config.json"
@@ -62,6 +63,11 @@ if [ ! -f "${TARGET_DIR}/.sfk/config.json" ]; then
     cp "$preset_file" "${TARGET_DIR}/.sfk/config.json"
   fi
   echo "  作成: .sfk/config.json"
+  CONFIG_CREATED=1
+  # 作ったときだけ、testWatchPaths の候補を導入先に実在するパスに絞る（実在するものが無ければ空＝全変更で流す）
+  if command -v node >/dev/null 2>&1 && [ -f "${KIT_ROOT}/scripts/watch-paths.mjs" ]; then
+    node "${KIT_ROOT}/scripts/watch-paths.mjs" "$TARGET_DIR" </dev/null || true
+  fi
 else
   echo "  維持: .sfk/config.json（既存設定を保護）"
 fi
@@ -109,6 +115,11 @@ if [ -f "${TARGET_DIR}/.sfk/.manifest" ] && command -v git >/dev/null 2>&1 && gi
       printf '\n\n' >&2
     fi
   fi
+fi
+
+# 6. 宛先・リリースブランチが origin にあるかを確かめる（警告だけで書き換えない。オフライン・origin 無し・時間切れは飛ばす）
+if command -v node >/dev/null 2>&1 && [ -f "${KIT_ROOT}/scripts/remote-branches.mjs" ]; then
+  node "${KIT_ROOT}/scripts/remote-branches.mjs" "$TARGET_DIR" </dev/null || true
 fi
 
 echo "[sfk init] 完了しました。診断するには ./.sfk/sfk doctor を実行してください。"
