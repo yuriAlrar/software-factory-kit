@@ -223,7 +223,23 @@ sfk_effective_protected_paths() {
   sfk_config_list '.policy.protectedPaths'
 }
 
-# 引数 $1: worktree のルート。保護パス（既定 + policy.protectedPaths − policy.protectedPathsAllow）のうち、
+# 書き込みガード（guard-sfk-write.sh・guard-command.mjs）と同じ実効の保護パスを 1 行 1 要素で出力する:
+# 既定 + policy.protectedPaths の追加分 + .sfk/.manifest に記録された同期ファイル。
+# 例外（protectedPathsAllow）は含めたまま返す（呼び出し側で外す）。
+sfk_guarded_paths() {
+  sfk_effective_protected_paths
+  local manifest="${SFK_PROJECT_ROOT:-.}/.sfk/.manifest" line
+  [ -f "$manifest" ] || return 0
+  while IFS= read -r line || [ -n "$line" ]; do
+    # guard-command.mjs と同じく前後の空白を外し、空行は飛ばす
+    line="${line#"${line%%[![:space:]]*}"}"
+    line="${line%"${line##*[![:space:]]}"}"
+    [ -n "$line" ] && printf '%s\n' "$line"
+  done < "$manifest"
+  return 0
+}
+
+# 引数 $1: worktree のルート。保護パス（sfk_guarded_paths − policy.protectedPathsAllow）のうち、
 # 追跡しているファイルの未コミットの差分（変更・削除・名前の変更。ステージ済みも含む）があるパスを 1 行 1 件で出力する。
 # 追跡されていない新規ファイルは数えない（導入直後や sfk update の直後に、まだコミットしていない新規の同期ファイルで警告しないため）。
 # 起点より新しい sfk 同期を持つブランチから issue ブランチを切ると、サンドボックスが保護パスを書き換えさせず
@@ -233,7 +249,7 @@ sfk_protected_dirty_paths() {
   local root="${1:-${SFK_PROJECT_ROOT:-.}}"
   command -v git >/dev/null 2>&1 || return 0
   local protected allowed entry
-  protected=$(SFK_PROJECT_ROOT="$root" sfk_effective_protected_paths)
+  protected=$(SFK_PROJECT_ROOT="$root" sfk_guarded_paths)
   allowed=$(SFK_PROJECT_ROOT="$root" sfk_config_list '.policy.protectedPathsAllow')
   local -a specs=()
   while IFS= read -r entry; do
@@ -247,8 +263,11 @@ sfk_protected_dirty_paths() {
   done <<< "$protected"
   [ "${#specs[@]}" -gt 0 ] || return 0
 
-  local out
-  out=$(git --literal-pathspecs -C "$root" status --porcelain=v1 -z --untracked-files=no -- "${specs[@]}" 2>/dev/null | tr '\0' '\n') || return 0
+  # ルートがリポジトリのサブディレクトリでも、出すパスをルートからの相対にそろえる
+  # （--porcelain の出力はトップレベルからの相対。pathspec は -C のディレクトリからの相対）
+  local prefix out
+  prefix=$(git -C "$root" rev-parse --show-prefix 2>/dev/null) || return 0
+  out=$(git --no-optional-locks --literal-pathspecs -C "$root" status --porcelain=v1 -z --untracked-files=no -- "${specs[@]}" 2>/dev/null | tr '\0' '\n') || return 0
   [ -n "$out" ] || return 0
 
   local line code path skip_next=0
@@ -261,6 +280,12 @@ sfk_protected_dirty_paths() {
     [ "${#line}" -gt 3 ] || continue
     code="${line:0:2}"
     path="${line:3}"
+    if [ -n "$prefix" ]; then
+      case "$path" in
+        "$prefix"*) path="${path#"$prefix"}" ;;
+        *) continue ;;
+      esac
+    fi
     case "$code" in
       R*|C*|?R|?C) skip_next=1 ;;
     esac

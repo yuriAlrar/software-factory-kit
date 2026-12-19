@@ -70,7 +70,7 @@ curl -fsSL https://raw.githubusercontent.com/yuriAlrar/software-factory-kit/main
 ./.sfk/sfk update              # TTL を無視して強制フェッチ＆再展開（alias: fetch）
 ./.sfk/sfk sync                # 通常同期（TTL 判定付き）
 ./.sfk/sfk status              # 適用中の版・取得元・同期ファイル数・git hooks 状態
-./.sfk/sfk doctor              # 依存ツール・フック・設定ファイル（中身が PJ と合うかも）・依存ディレクトリの健全性診断
+./.sfk/sfk doctor              # 依存ツール・フック・設定ファイル（中身が PJ と合うかも）・依存ディレクトリの健全性と、保護パスに残った未コミットの差分を診断
 ./.sfk/sfk pr-base --why       # 積み上げ PR の宛先ブランチ判定
 ./.sfk/sfk spec-changes        # 保守する仕様書の変更点一覧を出力
 ./.sfk/sfk spec-next <名前>    # 保守する仕様書の次要件番号を採番
