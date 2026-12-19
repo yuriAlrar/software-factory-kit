@@ -98,6 +98,11 @@
 
 1. **仕様**
    - `spec-writer` に、ユーザーの指示を原文のまま渡します（issue 番号と対象箇所が分かっていれば添える）。
+   - **ハーネス（`sfk`）に機能を足す作業では、仕様を決める前に、IDE（Claude Code・Antigravity・VSCode・Orca）がすでに同じ機能を持っていないかを資料で確かめます**（シングルエージェントでも同じ）。持っていれば自前で作らず、IDE の機能に任せて `sfk` は設定の配布と検知にとどめます。確かめた結果は issue 本文（「今の挙動との関係」か「対象外」）に書きます。参照先:
+     - Claude Code: <https://code.claude.com/docs>（設定・フック・worktree など）と `claude --help`
+     - Antigravity: <https://antigravity.google/docs>
+     - VSCode: <https://code.visualstudio.com/docs>（タスクは `/docs/debugtest/tasks`）
+     - Orca: `sfk` リポジトリの `docs/orca.md`（`orca.yaml` の各キーと `sfk` の使い方の対応表）、<https://orca.dev/docs>、`orca --help`・`orca skills list`
    - 未決事項や矛盾が報告されたら、ユーザーに確認します。回答を `spec-writer` に渡して仕様を更新させます（回答で直す要件番号も渡し、仕様書全体を読み直させない）。未決事項が無くなり状態が「確定」になるまで実装に進みません。
    - 確定したら、仕様へのリンク（issue と、直した保守する仕様書）と要件の一覧をユーザーに短く示してから次へ進みます。
    - `spec-writer` の報告にある「今回足した・直した要件の番号」を控え、手順 2・5 で渡します。
