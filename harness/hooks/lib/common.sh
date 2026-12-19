@@ -283,16 +283,31 @@ sfk_git_plain() {
   )
 }
 
+# 引数 $1: ディレクトリ。git を使わずに、そこか、その上のディレクトリに .git（ディレクトリでもファイルでもよい）があれば 0 を返す（#5）。
+# git が失敗する状態（safe.directory での拒否・壊れた HEAD など）でも「リポジトリの中」と判断できるようにするため。
+sfk_inside_git_dir_tree() {
+  local d
+  d=$(cd "$1" 2>/dev/null && pwd -P) || return 1
+  while :; do
+    [ -e "${d}/.git" ] && return 0
+    [ "$d" = "/" ] && return 1
+    d=$(dirname "$d")
+  done
+}
+
 # 引数 $1: PJ のルート。sfk_committed_shim_paths のうち、ルートにあるのに git が追跡していないもの（git ls-files に出ない）を
 # 1 行 1 件「<種類>\t<パス>」で出力する（#5）。種類は次のどちらか。無いファイルは数えない（有無は doctor のほかの項目が見る）。
 #   UNTRACKED: 追跡しておらず、.gitignore でも外れていない（コミットすべきもの）
 #   IGNORED:   追跡しておらず、.gitignore で外れている（PJ がわざと外しているかもしれないもの）
-# 戻り値: 0 = 確かめた（出力が空なら全部追跡している）、1 = git のリポジトリでない・git が無い（確かめない）、
-#         2 = git が失敗して確かめられなかった（「未追跡なし」とは区別する）
+# 戻り値: 0 = 確かめた（出力が空なら全部追跡している）、1 = git のリポジトリでない（確かめない）、
+#         2 = リポジトリの中なのに git が無い・失敗して確かめられなかった（「未追跡なし」とは区別する）
+# 「リポジトリの中か」は git を使わずに .git の有無で決める（sfk_inside_git_dir_tree）。
+# リポジトリの中で rev-parse・ls-files・check-ignore のどれかが失敗したら 2 にする。
 sfk_shim_tracking_status() {
   local root="${1:-${SFK_PROJECT_ROOT:-.}}" rel tracked ignored rc
-  command -v git >/dev/null 2>&1 || return 1
-  sfk_git_plain -C "$root" rev-parse --is-inside-work-tree >/dev/null 2>&1 || return 1
+  sfk_inside_git_dir_tree "$root" || return 1
+  command -v git >/dev/null 2>&1 || return 2
+  sfk_git_plain -C "$root" rev-parse --is-inside-work-tree >/dev/null 2>&1 || return 2
   local -a present=() untracked=()
   while IFS= read -r rel; do
     [ -e "${root}/${rel}" ] && present+=("$rel")

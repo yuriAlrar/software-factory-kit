@@ -198,9 +198,10 @@ check_protected_paths_config() {
 check_shims_committed() {
   local out rc=0 kind p
   out=$(sfk_shim_tracking_status "$PROJECT_ROOT") || rc=$?
+  # 1: .git が見つからない（リポジトリでない）ときだけ黙る。リポジトリの中で git が失敗したら（2）黙らずに WARN にする
   [ "$rc" -eq 1 ] && return 0
   if [ "$rc" -ne 0 ]; then
-    echo "  [WARN] PJ にコミットすべきシムが git で追跡されているかを確かめられませんでした（git が失敗しました）"
+    echo "  [WARN] PJ にコミットすべきシムが git で追跡されているかを確かめられませんでした（リポジトリの中ですが、git が無いか失敗しました。safe.directory や .git の状態を確かめてください）"
     warn=$((warn + 1))
     return 0
   fi

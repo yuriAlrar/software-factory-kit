@@ -45,10 +45,10 @@ function makeRepo() {
 }
 
 /** 同期は飛ばして init を流す（R2 の案内はシム・テンプレートの配置の結果だけで決まる） */
-function init(target) {
+function init(target, extra = {}) {
   // HOME も一時ディレクトリにして、開発者の設定やキャッシュに触れない
   const home = makeTempDir('sfk-init5-home-')
-  const r = spawnSync(BASH, [path.join(KIT_ROOT, 'sync/init.sh'), '--skip-sync', '--target', target], { cwd: target, env: cleanEnv({ HOME: home, SFK_CACHE_DIR: path.join(home, 'cache') }), encoding: 'utf8', timeout: 60000 })
+  const r = spawnSync(BASH, [path.join(KIT_ROOT, 'sync/init.sh'), '--skip-sync', '--target', target], { cwd: target, env: cleanEnv({ HOME: home, SFK_CACHE_DIR: path.join(home, 'cache'), ...extra }), encoding: 'utf8', timeout: 60000 })
   assert.equal(r.status, 0, r.stderr)
   return r.stdout
 }
@@ -118,6 +118,23 @@ describe('#5 R2 init: コミットすべきファイルの一覧と案内', () =
     fs.writeFileSync(path.join(repo, '.git/index'), 'broken')
     const out = init(repo)
     assert.match(out, /\[sfk init\] PJ にコミットすべきファイルが git で追跡されているかを確かめられませんでした/)
+    assert.equal(guide(out), null)
+  })
+
+  it('#5 R2: safe.directory で git に拒まれるときは「確かめられませんでした」を出し、「git のリポジトリにしたうえで」とは案内しない', () => {
+    const repo = makeRepo()
+    const out = init(repo, { GIT_TEST_ASSUME_DIFFERENT_OWNER: '1' })
+    assert.match(out, /\[sfk init\] PJ にコミットすべきファイルが git で追跡されているかを確かめられませんでした/)
+    assert.doesNotMatch(out, /git のリポジトリにしたうえで/)
+    assert.equal(guide(out), null)
+  })
+
+  it('#5 R2: .git/HEAD が壊れているときは「確かめられませんでした」を出し、「git のリポジトリにしたうえで」とは案内しない', () => {
+    const repo = makeRepo()
+    fs.writeFileSync(path.join(repo, '.git/HEAD'), 'broken\n')
+    const out = init(repo)
+    assert.match(out, /\[sfk init\] PJ にコミットすべきファイルが git で追跡されているかを確かめられませんでした/)
+    assert.doesNotMatch(out, /git のリポジトリにしたうえで/)
     assert.equal(guide(out), null)
   })
 

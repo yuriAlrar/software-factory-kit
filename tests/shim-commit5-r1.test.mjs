@@ -57,10 +57,15 @@ function makeProject({ gitRepo = true } = {}) {
   return root
 }
 
-function doctor(root) {
-  const r = spawnSync(BASH, [SFK_BIN, 'doctor'], { cwd: root, env: cleanEnv({ SFK_PROJECT_ROOT: root }), encoding: 'utf8', timeout: 60000 })
+/** doctor を流す（HOME は一時ディレクトリ。extra で環境を足す） */
+function doctor(root, extra = {}) {
+  const home = makeTempDir('sfk-shim5-home-')
+  const r = spawnSync(BASH, [SFK_BIN, 'doctor'], { cwd: root, env: cleanEnv({ HOME: home, SFK_PROJECT_ROOT: root, ...extra }), encoding: 'utf8', timeout: 60000 })
   return { out: r.stdout, code: r.status }
 }
+
+const OK_RE = /\[OK\] {3}PJ にコミットすべきシムは git で追跡されています/
+const UNVERIFIED_RE = /^ {2}\[WARN\] PJ にコミットすべきシムが git で追跡されているかを確かめられませんでした/m
 
 /** 追跡の確認の WARN ブロック（WARN 行と続く字下げ行） */
 function shimBlock(out) {
@@ -132,15 +137,15 @@ describe('#5 R1 doctor: シムの git 追跡', () => {
 
   it('#5 R1: GIT_GLOB_PATHSPECS=1 を渡されても、未追跡のシムを「追跡されています」とは言わない', () => {
     const root = makeProject()
-    const r = spawnSync(BASH, [SFK_BIN, 'doctor'], { cwd: root, env: cleanEnv({ SFK_PROJECT_ROOT: root, GIT_GLOB_PATHSPECS: '1' }), encoding: 'utf8', timeout: 60000 })
-    assert.doesNotMatch(r.stdout, /\[OK\] {3}PJ にコミットすべきシムは git で追跡されています/)
-    assert.ok(shimBlock(r.stdout), r.stdout)
+    const r = doctor(root, { GIT_GLOB_PATHSPECS: '1' })
+    assert.doesNotMatch(r.out, OK_RE)
+    assert.ok(shimBlock(r.out), r.out)
   })
 
   it('#5 R1: GIT_ICASE_PATHSPECS=1 を渡されても、未追跡のシムを WARN にする', () => {
     const root = makeProject()
-    const r = spawnSync(BASH, [SFK_BIN, 'doctor'], { cwd: root, env: cleanEnv({ SFK_PROJECT_ROOT: root, GIT_ICASE_PATHSPECS: '1' }), encoding: 'utf8', timeout: 60000 })
-    assert.match(shimBlock(r.stdout) ?? '', /（3 件）/, r.stdout)
+    const r = doctor(root, { GIT_ICASE_PATHSPECS: '1' })
+    assert.match(shimBlock(r.out) ?? '', /（3 件）/, r.out)
   })
 
   it('#5 R1: git が失敗して確かめられないときは、OK にせず「確かめられませんでした」の WARN を出す', () => {
@@ -150,6 +155,30 @@ describe('#5 R1 doctor: シムの git 追跡', () => {
     const out = doctor(root).out
     assert.doesNotMatch(out, /\[OK\] {3}PJ にコミットすべきシムは git で追跡されています/)
     assert.match(out, /^ {2}\[WARN\] PJ にコミットすべきシムが git で追跡されているかを確かめられませんでした/m)
+  })
+
+  it('#5 R1: safe.directory で git に拒まれるときは、黙らずに「確かめられませんでした」の WARN を出す', () => {
+    const root = makeProject()
+    const out = doctor(root, { GIT_TEST_ASSUME_DIFFERENT_OWNER: '1' }).out
+    assert.doesNotMatch(out, OK_RE)
+    assert.match(out, UNVERIFIED_RE)
+  })
+
+  it('#5 R1: .git/HEAD が壊れているときは、黙らずに「確かめられませんでした」の WARN を出す', () => {
+    const root = makeProject()
+    fs.writeFileSync(path.join(root, '.git/HEAD'), 'broken\n')
+    const out = doctor(root).out
+    assert.doesNotMatch(out, OK_RE)
+    assert.match(out, UNVERIFIED_RE)
+  })
+
+  it('#5 R1: 親から GIT_DIR（別のリポジトリ）を渡されても、PJ のリポジトリで判定する', () => {
+    const root = makeProject()
+    const other = makeProject()
+    git(other, ['add', '-A'])
+    git(other, ['commit', '-q', '-m', 'all tracked'])
+    const block = shimBlock(doctor(root, { GIT_DIR: path.join(other, '.git') }).out)
+    assert.match(block ?? '', /（3 件）/)
   })
 
   it('#5 R1: git のリポジトリでないときは、追跡の確認を飛ばす（OK も WARN も出さず、doctor は最後まで流れる）', () => {

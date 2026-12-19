@@ -121,6 +121,8 @@ if [ -f "${KIT_ROOT}/harness/hooks/lib/common.sh" ]; then
   unverified=0
   track_rc=0
   track_out=$(sfk_shim_tracking_status "$TARGET_DIR") || track_rc=$?
+  # 1 は .git が見つからない（リポジトリでない）ときだけ。リポジトリの中で git が失敗したとき（2）は
+  # 「git のリポジトリにしたうえで」とは案内せず、「確かめられませんでした」を出す
   if [ "$track_rc" -ne 1 ]; then
     in_git=1
     [ "$track_rc" -eq 2 ] && unverified=1
@@ -154,7 +156,7 @@ if [ -f "${KIT_ROOT}/harness/hooks/lib/common.sh" ]; then
   fi
   if [ "$unverified" -eq 1 ]; then
     echo ""
-    echo "[sfk init] PJ にコミットすべきファイルが git で追跡されているかを確かめられませんでした（git が失敗しました）。"
+    echo "[sfk init] PJ にコミットすべきファイルが git で追跡されているかを確かめられませんでした（リポジトリの中ですが、git が無いか失敗しました）。"
     echo "  次の sfk 管理のシムをコミットしたか、git status で確かめてください:"
     while IFS= read -r rel; do
       [ -e "${TARGET_DIR}/${rel}" ] && echo "  - ${rel}"
