@@ -464,7 +464,8 @@ FINDINGS_EOF
     fi
 
     # 自動同期ファイル（.sfk/.manifest）の Git 追跡残存チェック（#19）
-    if [ -f "${PROJECT_ROOT}/.sfk/.manifest" ] && command -v git >/dev/null 2>&1 && git -C "$PROJECT_ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    #   リポジトリかどうかは sfk_git_tracked の 1（追跡なし・リポジトリでない）と 2（判定できない）に任せる（#69）
+    if [ -f "${PROJECT_ROOT}/.sfk/.manifest" ] && command -v git >/dev/null 2>&1; then
       manifest_files=()
       while IFS= read -r rel; do
         [ -n "$rel" ] && manifest_files+=("$rel")

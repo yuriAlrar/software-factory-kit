@@ -136,7 +136,7 @@ if [ -f "${KIT_DEST}/templates/claude/worktreeinclude" ]; then
   case "$wi_state" in
     0) kept_tracked+=(".worktreeinclude") ;;
     1) deploy_file "${KIT_DEST}/templates/claude/worktreeinclude" ".worktreeinclude" ;;
-    *) kept_unknown+=(".worktreeinclude") ;;
+    *) [ -e "${TARGET_DIR}/.worktreeinclude" ] && kept_unknown+=(".worktreeinclude") ;;
   esac
 fi
 
@@ -144,6 +144,7 @@ fi
 #    git が追跡しているファイルは PJ が管理しているものとして消さない（#66 R1）。
 #    git が無い・git リポジトリでないときは追跡なしとして従来どおり掃除する。
 #    判定できないとき（#69）は消さず、次の同期でまた確かめられるよう、ファイルがあれば新しいマニフェストに残す。
+#    ただし .worktreeinclude は載せ直さない（手順 4 で配っておらず PJ が管理しているかもしれないので、記録すると次の掃除で sfk のものとして消しうる）。
 if [ -f "$MANIFEST" ]; then
   while IFS= read -r old_rel; do
     [ -z "$old_rel" ] && continue
@@ -157,7 +158,9 @@ if [ -f "$MANIFEST" ]; then
         continue
       fi
       if [ "$old_state" -ne 1 ]; then
-        in_list "$old_rel" "${kept_unknown[@]+"${kept_unknown[@]}"}" || kept_unknown+=("$old_rel")
+        if [ -e "${TARGET_DIR}/${old_rel}" ]; then
+          in_list "$old_rel" "${kept_unknown[@]+"${kept_unknown[@]}"}" || kept_unknown+=("$old_rel")
+        fi
         if [ -f "${TARGET_DIR}/${old_rel}" ] && [ "$old_rel" != ".worktreeinclude" ]; then
           printf '%s\n' "$old_rel" >> "$MANIFEST_NEW"
         fi

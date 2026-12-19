@@ -92,7 +92,8 @@ if [ -f "${KIT_ROOT}/sync/git-entry.sh" ]; then
 fi
 
 # 5. 自動同期ファイル（.sfk/.manifest）のうち Git 追跡されたまま残っているものを検知して案内（#19）
-if [ -f "${TARGET_DIR}/.sfk/.manifest" ] && command -v git >/dev/null 2>&1 && git -C "$TARGET_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+#    リポジトリかどうかは sfk_git_tracked の 1（追跡なし・リポジトリでない）と 2（判定できない）に任せる（#69）
+if [ -f "${TARGET_DIR}/.sfk/.manifest" ] && command -v git >/dev/null 2>&1; then
   manifest_files=()
   while IFS= read -r rel; do
     [ -n "$rel" ] && manifest_files+=("$rel")

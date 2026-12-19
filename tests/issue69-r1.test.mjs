@@ -60,6 +60,8 @@ describe('#69 R1 git 管理下のため残したファイルを 1 行で知ら�
     const retired = r.stderr.split('\n').filter(l => RETIRED_RE.test(l))
     assert.equal(retired.length, 1, r.stderr)
     assert.ok(retired[0].includes(rel), retired[0])
+    // 以前は「同じ行に .worktreeinclude が 2 度並ばない」ことを数えていた。行を種類で分けたので、
+    // 重複は「.worktreeinclude が R1 の行にあり、配らなくなったファイルの行には無い」ことで確かめる。
     assert.ok(!retired[0].includes('.worktreeinclude'), '.worktreeinclude は R1 の行だけに出す')
     assert.match(retired[0], /git rm/)
     assert.doesNotMatch(retired[0], /管理から外す/)

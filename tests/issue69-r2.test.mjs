@@ -48,7 +48,7 @@ const runSourced = (args, extra = {}, opts = '') =>
 /** index を壊し、リポジトリの中なのに git ls-files が失敗する状態にする */
 const breakIndex = repo => fs.writeFileSync(path.join(repo, '.git/index'), 'broken index\n')
 
-describe('#69 R2 sfk_git_tracked の判定', { concurrency: 4 }, () => {
+describe('#69 R2 sfk_git_tracked の判定', () => {
   it('#69 R2: 追跡しているファイルは 0 で、そのファイルを出す', () => {
     const repo = makeRepo()
     const r = runExec([repo, 'a.txt'])
@@ -169,7 +169,7 @@ describe('#69 R2 sfk_git_tracked の判定', { concurrency: 4 }, () => {
   })
 })
 
-describe('#69 R2 判定できない（2）ときは、消す・上書きする呼び出し元が残す側に倒れる', { concurrency: 2 }, () => {
+describe('#69 R2 判定できない（2）ときは、消す・上書きする呼び出し元が残す側に倒れる', () => {
   it('#69 R2: deploy.sh は .worktreeinclude を上書きせず、古い .manifest のファイルも消さず、警告を 1 行出す', () => {
     const repo = makeRepo()
     const rel = '.claude/agents/retired-agent.md'
@@ -239,7 +239,7 @@ describe('#69 R2 判定は 1 か所にまとまっている', () => {
   })
 })
 
-describe('#69 R2 upgrade-templates の判定も sfk_git_tracked と同じ', { concurrency: 2 }, () => {
+describe('#69 R2 upgrade-templates の判定も sfk_git_tracked と同じ', () => {
   async function gitignorePlanned(repo) {
     const { computeGitignorePatch, planAndApply } = await import('../scripts/upgrade-templates.mjs')
     // .worktreeinclude 以外の必要な除外行はそろえておき、差は .worktreeinclude の行だけにする
@@ -272,5 +272,84 @@ describe('#69 R2 upgrade-templates の判定も sfk_git_tracked と同じ', { co
     const repo = makeRepo()
     fs.writeFileSync(path.join(repo, '.worktreeinclude'), '.env\n')
     assert.equal(await gitignorePlanned(repo), true)
+  })
+})
+
+describe('#69 R2 判定できない（2）ときに、知らせる・写さない呼び出し元', () => {
+  const DOCTOR_LINE_RE = /Git 追跡残存|Git 追跡されたまま|追跡残存を確かめられませんでした/
+
+  /** .sfk/.manifest だけを置いた（sfk の展開はしていない）リポジトリ */
+  function repoWithManifest() {
+    const repo = makeRepo()
+    fs.mkdirSync(path.join(repo, '.sfk'), { recursive: true })
+    fs.writeFileSync(path.join(repo, '.sfk/.manifest'), 'a.txt\n')
+    return repo
+  }
+  const runDoctor = repo =>
+    spawnSync('bash', [path.join(KIT_ROOT, 'bin/sfk'), 'doctor'], { cwd: repo, env: env({ SFK_PROJECT_ROOT: repo, SFK_OFFLINE: '1' }), encoding: 'utf8' })
+
+  it('#69 R2: init.sh は壊れた index で追跡残存を確かめられないとき、警告を出して終わる', () => {
+    const repo = repoWithManifest()
+    breakIndex(repo)
+    const r = spawnSync('bash', [path.join(KIT_ROOT, 'sync/init.sh'), '--skip-sync', '--target', repo], { cwd: repo, env: env({ SFK_LOCAL_SOURCE: KIT_ROOT, SFK_OFFLINE: '1' }), encoding: 'utf8' })
+    assert.equal(r.status, 0, r.stderr)
+    assert.match(r.stderr, /git が失敗したため、自動同期対象のファイルが Git 追跡されたまま残っているか確かめられませんでした/)
+    assert.doesNotMatch(r.stderr, /Git 追跡されたまま残っています/)
+  })
+
+  it('#69 R2: doctor は壊れた index で追跡残存を確かめられないとき、OK を出さず WARN を出す', () => {
+    const repo = repoWithManifest()
+    breakIndex(repo)
+    const lines = runDoctor(repo).stdout.split('\n').filter(l => DOCTOR_LINE_RE.test(l))
+    assert.equal(lines.length, 1, lines.join('\n'))
+    assert.match(lines[0], /\[WARN\].*確かめられませんでした/)
+  })
+
+  it('#69 R2: doctor は .git が壊れてリポジトリの発見から失敗するとき（safe.directory に近い形）も、OK を出さず WARN を出す', () => {
+    const repo = repoWithManifest()
+    fs.rmSync(path.join(repo, '.git'), { recursive: true, force: true })
+    fs.writeFileSync(path.join(repo, '.git'), `gitdir: ${path.join(BASE, 'no-such-gitdir')}\n`)
+    assert.equal(runExec([repo, 'a.txt']).status, 2, '前提: 判定できない')
+    const lines = runDoctor(repo).stdout.split('\n').filter(l => DOCTOR_LINE_RE.test(l))
+    assert.equal(lines.length, 1, lines.join('\n'))
+    assert.match(lines[0], /\[WARN\].*確かめられませんでした/)
+  })
+
+  it('#69 R2: doctor は git リポジトリでないときは追跡なしとして扱い、WARN を出さない', () => {
+    const dir = path.join(BASE, `plain-doctor-${seq++}`)
+    fs.mkdirSync(path.join(dir, '.sfk'), { recursive: true })
+    fs.writeFileSync(path.join(dir, '.sfk/.manifest'), 'a.txt\n')
+    const lines = runDoctor(dir).stdout.split('\n').filter(l => DOCTOR_LINE_RE.test(l))
+    assert.ok(lines.every(l => !/\[WARN\]/.test(l)), lines.join('\n'))
+  })
+
+  it('#69 R2: git-entry.sh copy は、worktree の index が壊れて判定できないとき写さない（壊していない worktree には写す）', () => {
+    const parent = makeRepo()
+    const g = (cwd, args) => execFileSync('git', args, { cwd, env: env(), encoding: 'utf8', stdio: 'pipe' }).trim()
+    fs.writeFileSync(path.join(parent, '.gitignore'), '.env\n')
+    g(parent, ['add', '.gitignore'])
+    g(parent, ['commit', '-q', '-m', 'ignore'])
+    fs.writeFileSync(path.join(parent, '.env'), 'SECRET=1\n')
+    const mkWt = () => {
+      const wt = path.join(BASE, `wt-${seq++}`)
+      g(parent, ['-c', 'core.hooksPath=/dev/null', 'worktree', 'add', '-q', '-b', `b${seq++}`, wt])
+      fs.mkdirSync(path.join(wt, '.sfk'), { recursive: true })
+      fs.writeFileSync(path.join(wt, '.sfk/sync.sh'), '#!/bin/bash\n')
+      fs.writeFileSync(path.join(wt, '.sfk/config.json'), JSON.stringify({ worktree: { include: ['.env'] } }))
+      return wt
+    }
+    const copy = wt =>
+      spawnSync('bash', [path.join(KIT_ROOT, 'sync/git-entry.sh'), wt, 'copy', '--quiet'], { cwd: wt, env: env({ SFK_WORKTREE_CREATED: '1' }), encoding: 'utf8' })
+
+    const ok = mkWt()
+    assert.equal(copy(ok).status, 0)
+    assert.ok(fs.existsSync(path.join(ok, '.env')), '前提: 壊していない worktree には写る')
+
+    const broken = mkWt()
+    // worktree の index は .git/worktrees/<名前>/index にある
+    fs.writeFileSync(path.join(g(broken, ['rev-parse', '--absolute-git-dir']), 'index'), 'broken index\n')
+    assert.equal(runExec([broken, '.env']).status, 2, '前提: 判定できない')
+    assert.equal(copy(broken).status, 0)
+    assert.ok(!fs.existsSync(path.join(broken, '.env')), '判定できないときは写さない')
   })
 })
