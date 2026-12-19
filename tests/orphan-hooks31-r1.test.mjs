@@ -70,8 +70,8 @@ function project() {
   return repo
 }
 
-function doctor(root) {
-  const r = spawnSync(BASH, [SFK_BIN, 'doctor'], { cwd: root, env: cleanEnv({ HOME: root, SFK_PROJECT_ROOT: root }), encoding: 'utf8', timeout: 60000 })
+function doctor(root, extra = {}) {
+  const r = spawnSync(BASH, [SFK_BIN, 'doctor'], { cwd: root, env: cleanEnv({ HOME: root, SFK_PROJECT_ROOT: root, ...extra }), encoding: 'utf8', timeout: 60000 })
   return { out: r.stdout, code: r.status }
 }
 
@@ -219,6 +219,35 @@ describe('#31 R1 doctor: 参照されなくなった旧フックの残り', () =
     assert.ok(block)
     assert.match(block, /^ {9}rm -r -- '\.claude\/hooks\/scratch\.sh'$/m)
     assert.doesNotMatch(block, /git rm/)
+  })
+
+  /** 追跡済みの旧フックを 1 つコミットした導入先 */
+  function projectWithTrackedOrphan() {
+    const repo = project()
+    writeFile(repo, '.claude/hooks/old-guard.sh', '#!/bin/bash\n')
+    git(repo, ['add', '-f', '.claude/hooks/old-guard.sh'])
+    git(repo, ['commit', '-q', '-m', 'old hook\n\nNo-Issue: テストの下準備'])
+    return repo
+  }
+
+  /** 追跡を確かめられなかったとき: rm -r には寄せず、git rm を先に試すよう案内している */
+  function assertUnverifiedGuidance(block) {
+    assert.ok(block)
+    assert.match(block, /- \.claude\/hooks\/old-guard\.sh/)
+    assert.doesNotMatch(block, /^ {9}rm -r --/m)
+    assert.match(block, /追跡を確かめられませんでした/)
+    assert.match(block, /^ {9}git rm -r -- ':\(literal\)\.claude\/hooks\/old-guard\.sh'$/m)
+  }
+
+  it('#31 R1: index が壊れて追跡を確かめられないとき、追跡済みのフックに rm -r を案内しない', () => {
+    const repo = projectWithTrackedOrphan()
+    fs.writeFileSync(path.join(repo, '.git/index'), 'broken')
+    assertUnverifiedGuidance(orphanBlock(doctor(repo).out))
+  })
+
+  it('#31 R1: safe.directory で git に拒まれるとき、追跡済みのフックに rm -r を案内しない', () => {
+    const repo = projectWithTrackedOrphan()
+    assertUnverifiedGuidance(orphanBlock(doctor(repo, { GIT_TEST_ASSUME_DIFFERENT_OWNER: '1' }).out))
   })
 
   it('#31 対象外: doctor は旧フックを消さない', () => {

@@ -153,6 +153,36 @@ check_git_hooks_entry() {
   done
 }
 
+# check_orphan_legacy_hooks 用（#31）: パスの指定の解釈と位置を変える環境変数を外して git を呼ぶ
+# （GIT_GLOB_PATHSPECS などで a[1].sh が a1.sh に当たらないように）
+_orphan_git() {
+  (
+    unset GIT_LITERAL_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS GIT_ICASE_PATHSPECS \
+      GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_PREFIX GIT_NAMESPACE
+    exec git "$@"
+  )
+}
+
+# check_orphan_legacy_hooks 用（#31）: 案内のコマンドに書くパスを単引用符で囲む（単引用符を含むときは %q に任せる）
+_orphan_quote() {
+  case "$1" in
+    *"'"*) printf '%q' "$1" ;;
+    *) printf "'%s'" "$1" ;;
+  esac
+}
+
+# check_orphan_legacy_hooks 用（#31）: git を使わずに、$1 か、その上のディレクトリに .git（ファイルでもよい）があれば 0 を返す。
+# safe.directory での拒否や壊れた HEAD で git が失敗しても「リポジトリの中」と判断するため。
+_orphan_in_repo() {
+  local d
+  d=$(cd "$1" 2>/dev/null && pwd -P) || return 1
+  while :; do
+    [ -e "${d}/.git" ] && return 0
+    [ "$d" = "/" ] && return 1
+    d=$(dirname "$d")
+  done
+}
+
 # doctor 用: sfk へ移ったあとに参照されなくなった旧フックの残りの確認（#31）。ok / warn のカウンタを更新する。
 # - .sfk/.githooks の sfk のフックが中継から効いているのに、旧式の .githooks/ が残っている（git が .githooks を使っていない）
 # - .claude/settings.json・.claude/settings.local.json・.agents/hooks.json・.sfk/config.json のどこからも参照されていない
@@ -160,31 +190,21 @@ check_git_hooks_entry() {
 # 参照されているフック（と、参照されているフックが名前で読み込むスクリプト）は数えない（消さない側に倒す）。
 # 検知と案内だけで、消さない。案内のコマンドは :(literal) を付け、[ ] や * を含む名前でも別のファイルに当たらないようにする。
 check_orphan_legacy_hooks() {
-  # パスの指定の解釈と位置を変える環境変数を外して git を呼ぶ（GIT_GLOB_PATHSPECS などで a[1].sh が a1.sh に当たらないように）
-  _orphan_git() {
-    (
-      unset GIT_LITERAL_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS GIT_ICASE_PATHSPECS \
-        GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_PREFIX GIT_NAMESPACE
-      exec git "$@"
-    )
-  }
-  # 案内のコマンドに書くパスを単引用符で囲む（単引用符を含むときは %q に任せる）
-  _orphan_quote() {
-    case "$1" in
-      *"'"*) printf '%q' "$1" ;;
-      *) printf "'%s'" "$1" ;;
-    esac
-  }
-  local in_git=0 hooks_dir="" f name rel refs="" changed
+  # in_repo: .git の有無で決めた「リポジトリの中か」。git_ok: リポジトリの中で git が使えたか（rev-parse が通ったか）
+  local in_repo=0 git_ok=0 hooks_dir="" f name rel refs="" changed
   local ref_sources=".claude/settings.json・.claude/settings.local.json・.agents/hooks.json・.sfk/config.json"
-  if _orphan_git -C "$PROJECT_ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-    in_git=1
-    hooks_dir=$(sfk_git_hooks_dir "$PROJECT_ROOT" || true)
+  if _orphan_in_repo "$PROJECT_ROOT"; then
+    in_repo=1
+    if command -v git >/dev/null 2>&1 && _orphan_git -C "$PROJECT_ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+      git_ok=1
+      hooks_dir=$(sfk_git_hooks_dir "$PROJECT_ROOT" || true)
+    fi
   fi
   local -a orphans=() githooks_files=()
 
   # 旧式の .githooks/
-  if [ "$in_git" -eq 1 ] && [ -d "${PROJECT_ROOT}/.githooks" ] && [ -f "${PROJECT_ROOT}/.sfk/.githooks/commit-msg" ] \
+  # git が使えないと、git がどのフックの置き場を使っているかを決められないので挙げない（消さない側に倒す）
+  if [ "$git_ok" -eq 1 ] && [ -d "${PROJECT_ROOT}/.githooks" ] && [ -f "${PROJECT_ROOT}/.sfk/.githooks/commit-msg" ] \
     && sfk_commit_hook_ok "$PROJECT_ROOT" \
     && [ "$(cd "${hooks_dir:-/nonexistent}" 2>/dev/null && pwd -P)" != "$(cd "${PROJECT_ROOT}/.githooks" && pwd -P)" ]; then
     while IFS= read -r f; do
@@ -254,15 +274,24 @@ check_orphan_legacy_hooks() {
       echo "         - ${rel}（${ref_sources} のどこからも参照されていません）"
     fi
   done
-  # 追跡しているものは git rm -r、追跡していないものは rm -r で案内する
-  local -a tracked=() untracked=()
-  local listed
+  # 追跡しているものは git rm -r、追跡していないものは rm -r で案内する。
+  # リポジトリの中で git が失敗して追跡を確かめられないものは、rm には寄せず、git rm を先に試すよう案内する
+  local -a tracked=() untracked=() unknown=()
+  local listed ls_rc
   for rel in "${orphans[@]}"; do
-    listed=""
-    if [ "$in_git" -eq 1 ]; then
-      listed=$(_orphan_git --literal-pathspecs -C "$PROJECT_ROOT" ls-files -- "$rel" 2>/dev/null | head -n 1)
+    if [ "$in_repo" -eq 0 ]; then
+      untracked+=("$rel")
+      continue
     fi
-    if [ -n "$listed" ]; then
+    if [ "$git_ok" -eq 0 ]; then
+      unknown+=("$rel")
+      continue
+    fi
+    ls_rc=0
+    listed=$(_orphan_git --literal-pathspecs -C "$PROJECT_ROOT" ls-files -- "$rel" 2>/dev/null) || ls_rc=$?
+    if [ "$ls_rc" -ne 0 ]; then
+      unknown+=("$rel")
+    elif [ -n "$listed" ]; then
       tracked+=("$rel")
     else
       untracked+=("$rel")
@@ -278,6 +307,13 @@ check_orphan_legacy_hooks() {
   if [ "${#untracked[@]}" -gt 0 ]; then
     printf '         rm -r --'
     for rel in "${untracked[@]}"; do printf ' %s' "$(_orphan_quote "$rel")"; done
+    printf '\n'
+  fi
+  if [ "${#unknown[@]}" -gt 0 ]; then
+    echo "         次のものは git が失敗して追跡を確かめられませんでした（safe.directory や .git の状態を確かめてください）。"
+    echo "         まず git rm を試し、追跡していないと言われたものだけを rm -r で消してください:"
+    printf '         git rm -r --'
+    for rel in "${unknown[@]}"; do printf ' %s' "$(_orphan_quote ":(literal)${rel}")"; done
     printf '\n'
   fi
   warn=$((warn + 1))

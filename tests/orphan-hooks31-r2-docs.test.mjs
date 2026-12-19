@@ -8,13 +8,30 @@ import { describe, it } from 'node:test'
 const KIT_ROOT = path.resolve(import.meta.dirname, '..')
 const onboarding = fs.readFileSync(path.join(KIT_ROOT, 'docs/onboarding.md'), 'utf8')
 
-/** 「## 4.」の移行チェックリストの節（見出しの番号で探し、次の「## 」まで） */
+/** 「## 4.」の移行チェックリストの節の中の、「参照を外したあとの旧フックの整理」の小節（次のチェックリストの項目「N. **」の手前まで） */
 function migrationSection() {
   const m = onboarding.match(/^## 4\. .*$/m)
   assert.ok(m, '## 4. の節があること')
-  const start = m.index
-  const next = onboarding.indexOf('\n## ', start + 1)
-  return onboarding.slice(start, next < 0 ? undefined : next)
+  const next = onboarding.indexOf('\n## ', m.index + 1)
+  const sec = onboarding.slice(m.index, next < 0 ? undefined : next)
+  const start = sec.indexOf('参照を外したあとの旧フックの整理')
+  assert.ok(start >= 0, '旧フックの整理の小節があること')
+  const rest = sec.slice(start)
+  const endM = rest.match(/\n\d+\. \*\*/)
+  return endM ? rest.slice(0, endM.index) : rest
+}
+
+/** text の中で、word を含む文（前の「。」の後ろから、次の「。」まで）をすべて返す */
+function sentencesWith(text, word) {
+  const out = []
+  let i = text.indexOf(word)
+  while (i >= 0) {
+    const from = text.lastIndexOf('。', i) + 1
+    const to = text.indexOf('。', i)
+    out.push(text.slice(from, to < 0 ? undefined : to + 1))
+    i = text.indexOf(word, i + word.length)
+  }
+  return out
 }
 
 /** 節の中で、語を順に探す。見つかった位置の配列を返す（見つからなければ -1 を入れる） */
@@ -55,9 +72,9 @@ describe('#31 R2 移行ガイドの旧フックの整理手順', () => {
     assert.ok(migrationSection().includes(":(literal)"))
   })
 
-  it('#31 R2 対象外: 手順の中で ./.sfk/sfk update に触れている（自動では消さないことの説明）', () => {
-    const sec = migrationSection()
-    const i = sec.indexOf('.githooks/')
-    assert.ok(sec.indexOf('./.sfk/sfk update', i) >= 0 || sec.indexOf('`./.sfk/sfk update`') >= 0)
+  it('#31 R2 対象外: ./.sfk/sfk update を含む文に、旧フックを自動では消さないことを表す否定の語がある', () => {
+    const sents = sentencesWith(migrationSection(), './.sfk/sfk update')
+    assert.ok(sents.length > 0, '小節の中に ./.sfk/sfk update があること')
+    assert.ok(sents.some(t => /消しません|消さない|削除しません|削除しない/.test(t)), JSON.stringify(sents))
   })
 })
