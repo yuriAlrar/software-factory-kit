@@ -153,6 +153,102 @@ check_git_hooks_entry() {
   done
 }
 
+# doctor 用: sfk へ移ったあとに参照されなくなった旧フックの残りの確認（#31）。ok / warn のカウンタを更新する。
+# - .sfk/.githooks の sfk のフックが中継から効いているのに、旧式の .githooks/ が残っている（git が .githooks を使っていない）
+# - .claude/settings.json・.claude/settings.local.json・.agents/hooks.json のどこからも参照されていない
+#   .claude/hooks/*.sh・.agents/hooks/*.sh が残っている
+# 参照されているフック（と、参照されているフックが名前で読み込むスクリプト）は数えない。検知と案内だけで、消さない。
+check_orphan_legacy_hooks() {
+  local in_git=0 hooks_dir="" f name rel refs="" changed
+  if git -C "$PROJECT_ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    in_git=1
+    hooks_dir=$(sfk_git_hooks_dir "$PROJECT_ROOT" || true)
+  fi
+  local -a orphans=()
+
+  # 旧式の .githooks/
+  if [ "$in_git" -eq 1 ] && [ -d "${PROJECT_ROOT}/.githooks" ] && [ -f "${PROJECT_ROOT}/.sfk/.githooks/commit-msg" ] \
+    && sfk_commit_hook_ok "$PROJECT_ROOT" \
+    && [ "$(cd "${hooks_dir:-/nonexistent}" 2>/dev/null && pwd -P)" != "$(cd "${PROJECT_ROOT}/.githooks" && pwd -P)" ] \
+    && [ -n "$(find "${PROJECT_ROOT}/.githooks" -type f -print 2>/dev/null | head -n 1)" ]; then
+    orphans+=(".githooks")
+  fi
+
+  # 参照されていない .claude/hooks/*.sh・.agents/hooks/*.sh
+  local -a cands=() referenced=()
+  for f in "${PROJECT_ROOT}"/.claude/hooks/*.sh "${PROJECT_ROOT}"/.agents/hooks/*.sh; do
+    [ -f "$f" ] && cands+=("${f#"${PROJECT_ROOT}/"}")
+  done
+  if [ "${#cands[@]}" -gt 0 ]; then
+    for f in .claude/settings.json .claude/settings.local.json .agents/hooks.json; do
+      [ -f "${PROJECT_ROOT}/${f}" ] && refs="${refs}$(cat "${PROJECT_ROOT}/${f}" 2>/dev/null)"$'\n'
+    done
+    local -a state=()
+    for rel in "${cands[@]}"; do
+      # 設定からは「hooks/<名前>」の形で書かれているものを参照とみなす（"$CLAUDE_PROJECT_DIR"/.claude/hooks/x.sh・../.agents/hooks/x.sh など）
+      name=$(basename "$rel")
+      if printf '%s' "$refs" | grep -Fq -- "hooks/${name}"; then state+=(1); else state+=(0); fi
+    done
+    # 参照されているフックが名前で読み込むスクリプト（. "$DIR/lib.sh" など）も参照とみなす（増えなくなるまで）
+    changed=1
+    while [ "$changed" -eq 1 ]; do
+      changed=0
+      local i j
+      for i in "${!cands[@]}"; do
+        [ "${state[$i]}" -eq 1 ] || continue
+        for j in "${!cands[@]}"; do
+          [ "${state[$j]}" -eq 0 ] || continue
+          if grep -Fq -- "$(basename "${cands[$j]}")" "${PROJECT_ROOT}/${cands[$i]}" 2>/dev/null; then
+            state[j]=1
+            changed=1
+          fi
+        done
+      done
+    done
+    for i in "${!cands[@]}"; do
+      [ "${state[$i]}" -eq 0 ] && orphans+=("${cands[$i]}")
+    done
+  fi
+
+  if [ "${#orphans[@]}" -eq 0 ]; then
+    if [ "${#cands[@]}" -gt 0 ] || [ -d "${PROJECT_ROOT}/.githooks" ]; then
+      echo "  [OK]   参照されていない旧フック（.githooks/・.claude/hooks/・.agents/hooks/）は残っていません"
+      ok=$((ok + 1))
+    fi
+    return 0
+  fi
+
+  echo "  [WARN] sfk へ移ったあとに参照されなくなった旧フックが残っています（${#orphans[@]} 件）:"
+  for rel in "${orphans[@]}"; do
+    if [ "$rel" = ".githooks" ]; then
+      echo "         - .githooks/（sfk のフックは .sfk/.githooks から動いていて、git はこの置き場を使っていません）"
+    else
+      echo "         - ${rel}（.claude/settings.json・.agents/hooks.json のどこからも参照されていません）"
+    fi
+  done
+  # 追跡しているものは git rm -r、追跡していないものは rm -r で案内する
+  local -a tracked=() untracked=()
+  for rel in "${orphans[@]}"; do
+    if [ "$in_git" -eq 1 ] && [ -n "$(git -C "$PROJECT_ROOT" ls-files -- "$rel" 2>/dev/null | head -n 1)" ]; then
+      tracked+=("$rel")
+    else
+      untracked+=("$rel")
+    fi
+  done
+  echo "         PJ 固有のフックとして使っていないなら、消してください（sfk update はこれらを消しません）:"
+  if [ "${#tracked[@]}" -gt 0 ]; then
+    printf '         git rm -r --'
+    for rel in "${tracked[@]}"; do printf ' %q' "$rel"; done
+    printf '\n'
+  fi
+  if [ "${#untracked[@]}" -gt 0 ]; then
+    printf '         rm -r --'
+    for rel in "${untracked[@]}"; do printf ' %q' "$rel"; done
+    printf '\n'
+  fi
+  warn=$((warn + 1))
+}
+
 # doctor 用: policy.protectedPaths の移行判定（jq・正常な config.json があるときだけ呼ぶ）
 check_protected_paths_config() {
   local cfg="${PROJECT_ROOT}/.sfk/config.json"
@@ -488,6 +584,9 @@ FINDINGS_EOF
         ok=$((ok + 1))
       fi
     fi
+
+    # 参照されなくなった旧フックの残り（#31）
+    check_orphan_legacy_hooks
 
     # 既存フックと sfk フックの併存チェック（#20）
     if command -v jq >/dev/null 2>&1; then

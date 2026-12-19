@@ -66,6 +66,8 @@ curl -fsSL https://raw.githubusercontent.com/yuriAlrar/software-factory-kit/main
 
 ## ローカル補助 CLI（`.sfk/sfk`）
 
+`doctor` は、sfk へ移ったあとに参照されなくなった旧フックの残り（どこからも参照されていない `.claude/hooks/*.sh`・`.agents/hooks/*.sh`、`.sfk/.githooks` が効いているのに残っている旧 `.githooks/`）も `[WARN]` で知らせ、消すコマンド（`git rm -r -- ...`）を案内します。参照されている PJ 固有のフックは挙げず、自動では消しません。整理の手順は [オンボーディング §4](docs/onboarding.md#4-既存ハーネスからの移行チェックリスト既存-pj-向け) を参照してください。
+
 ```bash
 ./.sfk/sfk update              # TTL を無視して強制フェッチ＆再展開（alias: fetch）
 ./.sfk/sfk sync                # 通常同期（TTL 判定付き）
