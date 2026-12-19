@@ -26,6 +26,13 @@ if [ -n "$KIT_DIR" ] && [ -f "${KIT_DIR}/scripts/doctor-deps.mjs" ] && sfk_ensur
   fi
 fi
 
+# 保護パスに未コミットの差分が残っていれば 1 行で知らせる（#88）。止めずに案内だけ行う。
+dirty_notice=$(sfk_protected_dirty_notice "$(pwd -P)")
+if [ -n "$dirty_notice" ]; then
+  prefix="${prefix}${dirty_notice}
+"
+fi
+
 branch=$(git symbolic-ref --short -q HEAD 2>/dev/null || true)
 issue=$(sfk_extract_issue_number "$branch")
 branch_from=$(sfk_config_get '.git.branchFrom' 'origin/main')

@@ -223,6 +223,66 @@ sfk_effective_protected_paths() {
   sfk_config_list '.policy.protectedPaths'
 }
 
+# 引数 $1: worktree のルート。保護パス（既定 + policy.protectedPaths − policy.protectedPathsAllow）のうち、
+# 追跡しているファイルの未コミットの差分（変更・削除・名前の変更。ステージ済みも含む）があるパスを 1 行 1 件で出力する。
+# 追跡されていない新規ファイルは数えない（導入直後や sfk update の直後に、まだコミットしていない新規の同期ファイルで警告しないため）。
+# 起点より新しい sfk 同期を持つブランチから issue ブランチを切ると、サンドボックスが保護パスを書き換えさせず
+# 前の版が差分で残ることがある（#88）。doctor とセッション開始のフックがこの関数を共有する。
+# git status は 1 回だけ呼ぶ。git でない・git が失敗したときは何も出さない（フェイルオープン）。
+sfk_protected_dirty_paths() {
+  local root="${1:-${SFK_PROJECT_ROOT:-.}}"
+  command -v git >/dev/null 2>&1 || return 0
+  local protected allowed entry
+  protected=$(SFK_PROJECT_ROOT="$root" sfk_effective_protected_paths)
+  allowed=$(SFK_PROJECT_ROOT="$root" sfk_config_list '.policy.protectedPathsAllow')
+  local -a specs=()
+  while IFS= read -r entry; do
+    [ -z "$entry" ] && continue
+    entry=$(sfk_normalize_entry "$entry")
+    # リポジトリの外を指す要素は git status をまるごと失敗させるので外す
+    case "$entry" in
+      ''|/*|..|../*) continue ;;
+    esac
+    specs+=("$entry")
+  done <<< "$protected"
+  [ "${#specs[@]}" -gt 0 ] || return 0
+
+  local out
+  out=$(git --literal-pathspecs -C "$root" status --porcelain=v1 -z --untracked-files=no -- "${specs[@]}" 2>/dev/null | tr '\0' '\n') || return 0
+  [ -n "$out" ] || return 0
+
+  local line code path skip_next=0
+  while IFS= read -r line; do
+    if [ "$skip_next" -eq 1 ]; then
+      # 名前の変更・複製の元のパス（-z の形では次の要素に来る）
+      skip_next=0
+      continue
+    fi
+    [ "${#line}" -gt 3 ] || continue
+    code="${line:0:2}"
+    path="${line:3}"
+    case "$code" in
+      R*|C*|?R|?C) skip_next=1 ;;
+    esac
+    if [ -n "$allowed" ] && sfk_path_in_list "$path" "$allowed" >/dev/null; then
+      continue
+    fi
+    printf '%s\n' "$path"
+  done <<< "$out"
+}
+
+# 引数 $1: worktree のルート。保護パスに未コミットの差分があれば、セッション開始で出す 1 行の警告を出力する（#88）。
+# 差分が無ければ何も出さない。並べるパスは 5 件まで。
+sfk_protected_dirty_notice() {
+  local dirty n list
+  dirty=$(sfk_protected_dirty_paths "${1:-}")
+  [ -n "$dirty" ] || return 0
+  n=$(printf '%s\n' "$dirty" | grep -c .)
+  list=$(printf '%s\n' "$dirty" | head -5 | awk 'NR > 1 { printf ", " } { printf "%s", $0 }')
+  [ "$n" -gt 5 ] && list="${list} ほか"
+  printf '[sfk] 警告: sfk の保護パスに未コミットの差分があります（%s 件: %s）。保護パスなので、人に伝えて「同期の取り込みとしてこのブランチにコミットする」か「起点の版に戻す」かを決めてもらう（詳しくは ./.sfk/sfk doctor）。' "$n" "$list"
+}
+
 # 引数 $1: ファイル。sfk が共通フック置き場に置く中継（印の行を含むファイル）なら 0 を返す。
 sfk_hook_is_relay() {
   [ -f "$1" ] && grep -Fq 'sfk-hook-relay:' "$1" 2>/dev/null
