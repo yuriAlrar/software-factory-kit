@@ -99,10 +99,17 @@ if [ -f "${TARGET_DIR}/.sfk/.manifest" ] && command -v git >/dev/null 2>&1 && gi
   done < "${TARGET_DIR}/.sfk/.manifest"
   if [ "${#manifest_files[@]}" -gt 0 ]; then
     tracked_files=()
+    tracked_out=""
+    tracked_rc=0
+    tracked_out=$(sfk_git_tracked "$TARGET_DIR" "${manifest_files[@]}") || tracked_rc=$?
     while IFS= read -r t; do
       [ -n "$t" ] && tracked_files+=("$t")
-    done < <(sfk_git_tracked "$TARGET_DIR" "${manifest_files[@]}" || true)
-    if [ "${#tracked_files[@]}" -gt 0 ]; then
+    done <<< "$tracked_out"
+    if [ "$tracked_rc" -eq 2 ]; then
+      # 判定できない（#69）: 黙って「残存なし」にはせず知らせる
+      echo "" >&2
+      echo "[sfk init] 警告: git が失敗したため、自動同期対象のファイルが Git 追跡されたまま残っているか確かめられませんでした。git status で原因を確かめてください。" >&2
+    elif [ "${#tracked_files[@]}" -gt 0 ]; then
       echo "" >&2
       echo "[sfk init] 警告: 自動同期対象のファイルが Git 追跡されたまま残っています（${#tracked_files[@]} 件）。" >&2
       echo "  .gitignore へ追記しても既存の追跡は解除されません。以下で追跡を解除してください（ローカルファイルは残ります）:" >&2

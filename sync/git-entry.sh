@@ -207,10 +207,10 @@ do_include() {
   local tpl="${KIT_DIR}/templates/claude/worktreeinclude"
   [ -f "$tpl" ] || return 0
   local dst="${ROOT}/.worktreeinclude"
-  # 追跡済みなら PJ が管理する
-  if sfk_git_tracked "$ROOT" ".worktreeinclude" >/dev/null; then
-    return 0
-  fi
+  # 追跡済みなら PJ が管理する。判定できない（2）ときも触れない（#69）
+  local st=0
+  sfk_git_tracked "$ROOT" ".worktreeinclude" >/dev/null || st=$?
+  [ "$st" -eq 1 ] || return 0
   local tmp="${ROOT}/.sfk/.worktreeinclude.tmp.$$"
   mkdir -p "${ROOT}/.sfk" 2>/dev/null || return 0
   cat "$tpl" > "$tmp" 2>/dev/null || { rm -f "$tmp"; return 0; }
@@ -264,7 +264,10 @@ copy_one() {
   { [ -e "$dst" ] || [ -L "$dst" ]; } && return 0
 
   # 追跡されていない（誤ってコミットされない）かつ gitignore 対象のときだけ
-  sfk_git_tracked "$ROOT" "$rel" >/dev/null && return 0
+  # 判定できない（2）ときも写さない（#69）
+  local st=0
+  sfk_git_tracked "$ROOT" "$rel" >/dev/null || st=$?
+  [ "$st" -eq 1 ] || return 0
   if [ "$is_dir" -eq 1 ]; then
     git -C "$ROOT" check-ignore -q -- "${rel}/" 2>/dev/null || return 0
   else

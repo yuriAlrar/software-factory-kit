@@ -470,12 +470,19 @@ FINDINGS_EOF
         [ -n "$rel" ] && manifest_files+=("$rel")
       done < "${PROJECT_ROOT}/.sfk/.manifest"
       tracked_files=()
+      tracked_rc=0
       if [ "${#manifest_files[@]}" -gt 0 ]; then
+        tracked_out=""
+        tracked_out=$(sfk_git_tracked "$PROJECT_ROOT" "${manifest_files[@]}") || tracked_rc=$?
         while IFS= read -r t; do
           [ -n "$t" ] && tracked_files+=("$t")
-        done < <(sfk_git_tracked "$PROJECT_ROOT" "${manifest_files[@]}" || true)
+        done <<< "$tracked_out"
       fi
-      if [ "${#tracked_files[@]}" -gt 0 ]; then
+      if [ "$tracked_rc" -eq 2 ]; then
+        # 判定できない（#69）: OK にせず WARN にする
+        echo "  [WARN] git が失敗したため、自動同期ファイルの Git 追跡残存を確かめられませんでした（git status で原因を確かめてください）"
+        warn=$((warn + 1))
+      elif [ "${#tracked_files[@]}" -gt 0 ]; then
         echo "  [WARN] 自動同期ファイルが Git 追跡されたまま残っています（${#tracked_files[@]} 件）:"
         for t in "${tracked_files[@]}"; do
           echo "         - ${t}"

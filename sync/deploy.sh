@@ -102,43 +102,65 @@ if [ -d "${KIT_DEST}/templates/githooks" ]; then
   done < <(find "${KIT_DEST}/templates/githooks" -maxdepth 1 -type f | sort)
 fi
 
-# git が追跡しているか（判定は sync/git-tracked.sh の 1 か所。#69 R2。
-# git が無い・git リポジトリでないときは追跡なし扱い）
+# git が追跡しているか（判定は sync/git-tracked.sh の 1 か所。#69 R2）
+#   0: 追跡している / 1: 追跡していない（git が無い・git リポジトリでないときも）/ 2: 判定できない
 # shellcheck source=sync/git-tracked.sh
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/git-tracked.sh"
-is_git_tracked() {
-  sfk_git_tracked "$TARGET_DIR" "$1" >/dev/null
+git_tracked_state() {
+  local rc=0
+  sfk_git_tracked "$TARGET_DIR" "$1" >/dev/null || rc=$?
+  return "$rc"
 }
 
-# git 管理下のため置き換えずに残したファイル（#69 R1。最後に 1 行で知らせる）
+# 置き換え・削除をせずに残したファイル（#69 R1。最後に種類ごとに 1 行で知らせる）
+#   kept_tracked: 配るはずのファイルを、git 管理下のため置き換えなかった
+#   kept_retired: sfk が配らなくなったファイルを、git 管理下のため消さなかった
+#   kept_unknown: git が失敗して管理下か判定できず、置き換え・削除をしなかった
 kept_tracked=()
-note_kept() {
-  local k
-  for k in "${kept_tracked[@]+"${kept_tracked[@]}"}"; do
-    [ "$k" = "$1" ] && return 0
+kept_retired=()
+kept_unknown=()
+in_list() {
+  local needle="$1" k
+  shift
+  for k in "$@"; do
+    [ "$k" = "$needle" ] && return 0
   done
-  kept_tracked+=("$1")
+  return 1
 }
 
 # 4. .worktreeinclude が Git 追跡されていない場合は自動同期で配置（追跡済みなら PJ 側を尊重し、
-#    新しいマニフェストにも載せない。#66 R2）
+#    新しいマニフェストにも載せない。#66 R2）。判定できないときも置き換えない（#69）
 if [ -f "${KIT_DEST}/templates/claude/worktreeinclude" ]; then
-  if is_git_tracked ".worktreeinclude"; then
-    note_kept ".worktreeinclude"
-  else
-    deploy_file "${KIT_DEST}/templates/claude/worktreeinclude" ".worktreeinclude"
-  fi
+  wi_state=0
+  git_tracked_state ".worktreeinclude" || wi_state=$?
+  case "$wi_state" in
+    0) kept_tracked+=(".worktreeinclude") ;;
+    1) deploy_file "${KIT_DEST}/templates/claude/worktreeinclude" ".worktreeinclude" ;;
+    *) kept_unknown+=(".worktreeinclude") ;;
+  esac
 fi
 
 # 5. 旧マニフェストに存在し新マニフェストから消えたファイルだけを安全に掃除（PJ固有ファイルには触れない）
 #    git が追跡しているファイルは PJ が管理しているものとして消さない（#66 R1）。
 #    git が無い・git リポジトリでないときは追跡なしとして従来どおり掃除する。
+#    判定できないとき（#69）は消さず、次の同期でまた確かめられるよう、ファイルがあれば新しいマニフェストに残す。
 if [ -f "$MANIFEST" ]; then
   while IFS= read -r old_rel; do
     [ -z "$old_rel" ] && continue
     if ! grep -Fxq "$old_rel" "$MANIFEST_NEW"; then
-      if is_git_tracked "$old_rel"; then
-        note_kept "$old_rel"
+      old_state=0
+      git_tracked_state "$old_rel" || old_state=$?
+      if [ "$old_state" -eq 0 ]; then
+        if ! in_list "$old_rel" "${kept_tracked[@]+"${kept_tracked[@]}"}" && ! in_list "$old_rel" "${kept_retired[@]+"${kept_retired[@]}"}"; then
+          kept_retired+=("$old_rel")
+        fi
+        continue
+      fi
+      if [ "$old_state" -ne 1 ]; then
+        in_list "$old_rel" "${kept_unknown[@]+"${kept_unknown[@]}"}" || kept_unknown+=("$old_rel")
+        if [ -f "${TARGET_DIR}/${old_rel}" ] && [ "$old_rel" != ".worktreeinclude" ]; then
+          printf '%s\n' "$old_rel" >> "$MANIFEST_NEW"
+        fi
         continue
       fi
       rm -f "${TARGET_DIR}/${old_rel}"
@@ -153,12 +175,23 @@ fi
 
 mv "$MANIFEST_NEW" "$MANIFEST"
 
-# 残したファイルを 1 行で知らせる（#69 R1）。sync.sh --quiet のとき（SFK_SYNC_QUIET=1）は、
+# 残したファイルを種類ごとに 1 行で知らせる（#69 R1）。sync.sh --quiet のとき（SFK_SYNC_QUIET=1）は、
 # sync.sh のほかの警告と同じく出さない。
-if [ "${#kept_tracked[@]}" -gt 0 ] && [ "${SFK_SYNC_QUIET:-0}" != "1" ]; then
-  kept_list=$(printf '%s, ' "${kept_tracked[@]}")
-  kept_list="${kept_list%, }"
-  echo "[sfk] git 管理下のため置き換えずに残しました: ${kept_list}（git rm --cached で管理から外すと sfk の更新を受けられます）" >&2
+join_kept() {
+  local out
+  out=$(printf '%s, ' "$@")
+  printf '%s' "${out%, }"
+}
+if [ "${SFK_SYNC_QUIET:-0}" != "1" ]; then
+  if [ "${#kept_tracked[@]}" -gt 0 ]; then
+    echo "[sfk] git 管理下のため置き換えずに残しました: $(join_kept "${kept_tracked[@]}")（git rm --cached で管理から外すと sfk の更新を受けられます）" >&2
+  fi
+  if [ "${#kept_retired[@]}" -gt 0 ]; then
+    echo "[sfk] sfk が配らなくなったファイルを、git 管理下のため消さずに残しました: $(join_kept "${kept_retired[@]}")（不要なら git rm で消してください）" >&2
+  fi
+  if [ "${#kept_unknown[@]}" -gt 0 ]; then
+    echo "[sfk] 警告: git が失敗して管理下か判定できなかったため、置き換え・削除をせずに残しました: $(join_kept "${kept_unknown[@]}")（git status で原因を確かめてください）" >&2
+  fi
 fi
 
 # 6. 適用済みバージョン情報を記録

@@ -37,9 +37,16 @@ function makeRepo() {
 
 /** 直接実行の形 */
 const runExec = (args, extra = {}) => spawnSync('bash', [LIB, ...args], { env: env(extra), encoding: 'utf8' })
-/** source して関数を呼ぶ形 */
-const runSourced = (args, extra = {}) =>
-  spawnSync('bash', ['-c', '. "$0"; sfk_git_tracked "$@"', LIB, ...args], { env: env(extra), encoding: 'utf8' })
+/** source して関数を呼ぶ形（ライブラリのパスは $1 で渡す。$0 にすると直接実行の判定に当たるため）。
+ *  source の後に stderr へ印 SOURCED を出し、関数の経路を通ったことを確かめられるようにする */
+const runSourced = (args, extra = {}, opts = '') =>
+  spawnSync('bash', ['-c', `${opts}lib="$1"; shift; . "$lib"; echo SOURCED >&2; sfk_git_tracked "$@"`, 'sfk69', LIB, ...args], {
+    env: env(extra),
+    encoding: 'utf8',
+  })
+
+/** index を壊し、リポジトリの中なのに git ls-files が失敗する状態にする */
+const breakIndex = repo => fs.writeFileSync(path.join(repo, '.git/index'), 'broken index\n')
 
 describe('#69 R2 sfk_git_tracked の判定', { concurrency: 4 }, () => {
   it('#69 R2: 追跡しているファイルは 0 で、そのファイルを出す', () => {
@@ -115,14 +122,92 @@ describe('#69 R2 sfk_git_tracked の判定', { concurrency: 4 }, () => {
     assert.equal(runExec([repo, 'untracked.txt'], { GIT_DIR: path.join(other, '.git') }).status, 1)
   })
 
-  it('#69 R2: source した関数と直接実行は同じ結果になる', () => {
+  it('#69 R2: GIT_GLOB_PATHSPECS=1・GIT_ICASE_PATHSPECS=1・GIT_NOGLOB_PATHSPECS=1 の環境でも、追跡しているファイルを管理下と判定する', () => {
     const repo = makeRepo()
-    for (const args of [['a.txt'], ['untracked.txt'], ['dir'], ['a*'], ['untracked.txt', 'a.txt']]) {
+    for (const k of ['GIT_GLOB_PATHSPECS', 'GIT_ICASE_PATHSPECS', 'GIT_NOGLOB_PATHSPECS', 'GIT_LITERAL_PATHSPECS']) {
+      const r = runExec([repo, 'a.txt'], { [k]: '1' })
+      assert.equal(r.status, 0, `${k}: ${r.stderr}`)
+      assert.equal(r.stdout, 'a.txt\n', k)
+      assert.equal(runExec([repo, 'a*'], { [k]: '1' }).status, 1, `${k}: パスは文字どおり`)
+    }
+  })
+
+  it('#69 R2: リポジトリの中なのに git が失敗したとき（壊れた index）は、判定できないとして 2 を返し、何も出さない', () => {
+    const repo = makeRepo()
+    breakIndex(repo)
+    for (const p of ['a.txt', 'untracked.txt']) {
+      const r = runExec([repo, p])
+      assert.equal(r.status, 2, p)
+      assert.equal(r.stdout, '', p)
+    }
+    fs.mkdirSync(path.join(repo, 'sub'), { recursive: true })
+    assert.equal(runExec([path.join(repo, 'sub'), 'x']).status, 2, 'root がリポジトリの下のディレクトリでも同じ')
+  })
+
+  it('#69 R2: source した関数の経路を通り、直接実行と同じ結果になる', () => {
+    const repo = makeRepo()
+    for (const args of [['a.txt'], ['untracked.txt'], ['dir'], ['a*'], ['untracked.txt', 'a.txt'], []]) {
       const a = runExec([repo, ...args])
       const b = runSourced([repo, ...args])
+      assert.match(b.stderr, /^SOURCED$/m, 'source した後の印が出ること（source の時点で終わらない）')
       assert.equal(a.status, b.status, args.join(' '))
       assert.equal(a.stdout, b.stdout, args.join(' '))
     }
+  })
+
+  it('#69 R2: set -eu の下で source して呼んでも、0・1・2 を返して呼び出し元が続けられる', () => {
+    const repo = makeRepo()
+    const broken = makeRepo()
+    breakIndex(broken)
+    const script = (root, p) => `set -eu; lib="$1"; shift; . "$lib"; rc=0; sfk_git_tracked ${root} ${p} >/dev/null || rc=$?; echo "rc=$rc"`
+    const run = (root, p) => spawnSync('bash', ['-c', script(JSON.stringify(root), p), 'sfk69', LIB], { env: env(), encoding: 'utf8' })
+    for (const [root, p, want] of [[repo, 'a.txt', 0], [repo, 'untracked.txt', 1], [broken, 'a.txt', 2], [repo, '""', 1]]) {
+      const r = run(root, p)
+      assert.equal(r.status, 0, r.stderr)
+      assert.equal(r.stdout.trim(), `rc=${want}`, `${root} ${p}`)
+    }
+  })
+})
+
+describe('#69 R2 判定できない（2）ときは、消す・上書きする呼び出し元が残す側に倒れる', { concurrency: 2 }, () => {
+  it('#69 R2: deploy.sh は .worktreeinclude を上書きせず、古い .manifest のファイルも消さず、警告を 1 行出す', () => {
+    const repo = makeRepo()
+    const rel = '.claude/agents/retired-agent.md'
+    fs.mkdirSync(path.join(repo, '.claude/agents'), { recursive: true })
+    fs.mkdirSync(path.join(repo, '.sfk'), { recursive: true })
+    fs.writeFileSync(path.join(repo, '.worktreeinclude'), '# PJ が管理\n')
+    fs.writeFileSync(path.join(repo, rel), 'PJ の中身\n')
+    fs.writeFileSync(path.join(repo, '.sfk/.manifest'), `.worktreeinclude\n${rel}\n`)
+    breakIndex(repo)
+    const r = spawnSync('bash', [path.join(KIT_ROOT, 'sync/deploy.sh'), KIT_ROOT, repo, 'x@y@z'], { cwd: repo, env: env(), encoding: 'utf8' })
+    assert.equal(r.status, 0, r.stderr)
+    assert.equal(fs.readFileSync(path.join(repo, '.worktreeinclude'), 'utf8'), '# PJ が管理\n')
+    assert.equal(fs.readFileSync(path.join(repo, rel), 'utf8'), 'PJ の中身\n')
+    const manifest = fs.readFileSync(path.join(repo, '.sfk/.manifest'), 'utf8').split('\n')
+    assert.ok(manifest.includes(rel), '次の同期でまた確かめられるよう、古い .manifest のファイルは記録に残す')
+    assert.ok(!manifest.includes('.worktreeinclude'), '.worktreeinclude は配っていないので載せない')
+    const warn = r.stderr.split('\n').filter(l => /判定できなかった/.test(l))
+    assert.equal(warn.length, 1, r.stderr)
+    assert.ok(warn[0].includes('.worktreeinclude') && warn[0].includes(rel), warn[0])
+  })
+
+  it('#69 R2: deploy.sh は SFK_SYNC_QUIET=1 のとき判定できない警告も出さない', () => {
+    const repo = makeRepo()
+    fs.writeFileSync(path.join(repo, '.worktreeinclude'), '# PJ が管理\n')
+    breakIndex(repo)
+    const r = spawnSync('bash', [path.join(KIT_ROOT, 'sync/deploy.sh'), KIT_ROOT, repo, 'x@y@z'], { cwd: repo, env: env({ SFK_SYNC_QUIET: '1' }), encoding: 'utf8' })
+    assert.equal(r.status, 0, r.stderr)
+    assert.doesNotMatch(r.stderr, /判定できなかった/)
+    assert.equal(fs.readFileSync(path.join(repo, '.worktreeinclude'), 'utf8'), '# PJ が管理\n')
+  })
+
+  it('#69 R2: git-entry.sh include は .worktreeinclude を作り直さない', () => {
+    const repo = makeRepo()
+    fs.writeFileSync(path.join(repo, '.worktreeinclude'), '# PJ が管理\n')
+    breakIndex(repo)
+    const r = spawnSync('bash', [path.join(KIT_ROOT, 'sync/git-entry.sh'), repo, 'include', '--quiet'], { cwd: repo, env: env(), encoding: 'utf8' })
+    assert.equal(r.status, 0, r.stderr)
+    assert.equal(fs.readFileSync(path.join(repo, '.worktreeinclude'), 'utf8'), '# PJ が管理\n')
   })
 })
 
@@ -130,10 +215,14 @@ describe('#69 R2 判定は 1 か所にまとまっている', () => {
   const read = rel => fs.readFileSync(path.join(KIT_ROOT, rel), 'utf8')
   const callers = ['sync/deploy.sh', 'sync/git-entry.sh', 'sync/init.sh', 'bin/sfk']
 
-  it('#69 R2: 呼び出し元（deploy.sh・git-entry.sh・init.sh・bin/sfk）は git ls-files を直接呼ばず、sfk_git_tracked を使う', () => {
+  // 追跡判定の書き方（--error-unmatch、または ls-files -- の直後にパスを渡す形）だけを見る
+  const TRACK_CHECK_RE = /ls-files[^\n]*--error-unmatch|ls-files\s+--\s/
+  const TRACK_CHECK_JS_RE = /'ls-files'[^\n]*'--error-unmatch'|'ls-files',\s*'--',/
+
+  it('#69 R2: 呼び出し元（deploy.sh・git-entry.sh・init.sh・bin/sfk）は追跡判定の git ls-files を直接書かず、sfk_git_tracked を使う', () => {
     for (const f of callers) {
       const s = read(f)
-      assert.doesNotMatch(s, /ls-files/, `${f} に git ls-files が残っていないこと`)
+      assert.doesNotMatch(s, TRACK_CHECK_RE, `${f} に追跡判定の git ls-files が残っていないこと`)
       assert.match(s, /git-tracked\.sh/, `${f} が git-tracked.sh を読み込むこと`)
       assert.match(s, /sfk_git_tracked /, `${f} が sfk_git_tracked を呼ぶこと`)
     }
@@ -141,7 +230,7 @@ describe('#69 R2 判定は 1 か所にまとまっている', () => {
 
   it('#69 R2: upgrade-templates.mjs も git ls-files を直接呼ばず、同じ git-tracked.sh を使う', () => {
     const s = read('scripts/upgrade-templates.mjs')
-    assert.doesNotMatch(s, /ls-files/)
+    assert.doesNotMatch(s, TRACK_CHECK_JS_RE)
     assert.match(s, /git-tracked\.sh/)
   })
 
@@ -169,6 +258,13 @@ describe('#69 R2 upgrade-templates の判定も sfk_git_tracked と同じ', { co
     const repo = makeRepo()
     fs.writeFileSync(path.join(repo, '.worktreeinclude'), '.env\n')
     execFileSync('git', ['add', '-f', '.worktreeinclude'], { cwd: repo, env: env(), stdio: 'pipe' })
+    assert.equal(await gitignorePlanned(repo), false)
+  })
+
+  it('#69 R2: 判定できない（壊れた index）ときは、追跡ありの側（.gitignore に足さない）に倒す', async () => {
+    const repo = makeRepo()
+    fs.writeFileSync(path.join(repo, '.worktreeinclude'), '.env\n')
+    breakIndex(repo)
     assert.equal(await gitignorePlanned(repo), false)
   })
 
