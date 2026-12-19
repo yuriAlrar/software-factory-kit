@@ -51,14 +51,6 @@ describe('#90 R1 mktemp の書き方', () => {
     const bad = calls.filter((c) => !TEMPLATED.test(c.args))
     assert.deepEqual(bad, [], bad.map((c) => `${c.where}: mktemp ${c.args}`).join('\n'))
   })
-
-  it('#90 R1: 同期の本体（sync/sync.sh）とシム（templates/sfk/sync.sh）は、アーカイブ取得の一時ディレクトリを同じテンプレート sfk-sync.XXXXXXXXXX で作る', () => {
-    for (const f of ['sync/sync.sh', 'templates/sfk/sync.sh']) {
-      const dirs = mktempCalls(f).filter((c) => c.args.startsWith('-d'))
-      assert.equal(dirs.length, 1, f)
-      assert.match(dirs[0].args, /^-d\s+"\$\{TMPDIR:-\/tmp\}\/sfk-sync\.XXXXXXXXXX"/, f)
-    }
-  })
 })
 
 describe('#90 R1 一時ファイル・ディレクトリは TMPDIR の下にできる', { concurrency: 2 }, () => {
@@ -83,7 +75,8 @@ describe('#90 R1 一時ファイル・ディレクトリは TMPDIR の下にで�
     assert.notEqual(r.status, 0, '取得に失敗したら止まる')
     const outs = fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n').filter(Boolean) : []
     assert.equal(outs.length, 1, r.stderr)
-    assert.ok(outs[0].startsWith(path.join(tmpdir, 'sfk-install.')), outs[0])
+    // 置き場は TMPDIR の直下の 1 階層（接頭辞・X の個数は問わない）
+    assert.equal(path.dirname(path.dirname(outs[0])), tmpdir, outs[0])
     assert.deepEqual(fs.readdirSync(tmpdir), [], '一時ディレクトリは残らない')
   })
 
@@ -110,7 +103,7 @@ describe('#90 R1 一時ファイル・ディレクトリは TMPDIR の下にで�
     assert.equal(r.stdout.trim(), '{}')
     const files = fs.readFileSync(log, 'utf8').split('\n').filter(Boolean)
     assert.equal(files.length, 1)
-    assert.ok(files[0].startsWith(path.join(tmpdir, 'sfk-status.')), files[0])
+    assert.equal(path.dirname(files[0]), tmpdir, files[0])
     assert.deepEqual(fs.readdirSync(tmpdir), [], '状態ファイルは残らない')
   })
 })

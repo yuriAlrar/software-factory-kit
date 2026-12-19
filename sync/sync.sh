@@ -459,6 +459,8 @@ if [ "$need_fetch" -eq 1 ] && [ "${SFK_OFFLINE:-0}" != "1" ]; then
     else
       # macOS の mktemp は「mktemp -d」「mktemp -d -t <接頭辞>」では TMPDIR を見ない。テンプレートを明示して TMPDIR の下に作る (#90)
       tmp_dir=$(mktemp -d "${TMPDIR:-/tmp}/sfk-sync.XXXXXXXXXX" 2>/dev/null) || tmp_dir=""
+      # ネットワーク不通と見分けられるよう、手元で作れなかったことを出す（--quiet のときは出さない）
+      [ -n "$tmp_dir" ] || log "警告: 一時ディレクトリを作れませんでした（TMPDIR=${TMPDIR:-/tmp}）。"
       tarball="${tmp_dir}/kit.tar.gz"
       if [ -n "$tmp_dir" ] && curl -fsSL --max-time 15 -H "User-Agent: sfk-sync" \
         "https://github.com/${REPO}/archive/${REF}.tar.gz" -o "$tarball" 2>/dev/null; then
