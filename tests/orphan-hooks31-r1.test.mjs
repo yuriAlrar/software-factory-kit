@@ -114,7 +114,10 @@ describe('#31 R1 doctor: 参照されなくなった旧フックの残り', () =
     assert.match(block, /- \.agents\/hooks\/old-session\.sh/)
     const cmd = block.split('\n').find(l => l.trim().startsWith('git rm -r --'))
     assert.ok(cmd, block)
-    for (const rel of ['.githooks', '.claude/hooks/old-guard.sh', '.agents/hooks/old-session.sh']) assert.ok(cmd.includes(` ${rel}`), cmd)
+    for (const rel of ['.githooks', '.claude/hooks/old-guard.sh', '.agents/hooks/old-session.sh']) assert.ok(cmd.includes(` ':(literal)${rel}'`), cmd)
+    // .githooks/ には中のファイルの件数と名前を添え、PJ のルートで実行するよう書く
+    assert.match(block, /- \.githooks\/（中のファイル 2 件: commit-msg, pre-commit。/)
+    assert.match(block, /PJ のルートで/)
   })
 
   it('#31 受け入れ条件: .claude/settings.json から参照されている PJ 固有のフックは WARN にしない（参照されていないものだけを挙げる）', () => {
@@ -150,12 +153,63 @@ describe('#31 R1 doctor: 参照されなくなった旧フックの残り', () =
     assert.equal(orphanBlock(r.out), null, r.out)
   })
 
-  it('#31 R1: git が使うフックの置き場が .githooks のまま（core.hooksPath=.githooks）なら、.githooks/ は残りとして挙げない', () => {
+  it('#31 R1: git が使うフックの置き場が .githooks のまま（core.hooksPath=.githooks に sfk の commit-msg）なら、.githooks/ は挙げない', () => {
     const repo = project()
-    writeFile(repo, '.githooks/commit-msg', '#!/bin/bash\n')
+    writeFile(repo, '.githooks/commit-msg', '#!/bin/bash\nexec bash "$(git rev-parse --show-toplevel)/.sfk/run-hook.sh" git commit-msg "$@"\n')
+    fs.chmodSync(path.join(repo, '.githooks/commit-msg'), 0o755)
     git(repo, ['config', 'core.hooksPath', '.githooks'])
+    assert.equal(orphanBlock(doctor(repo).out), null)
+  })
+
+  it('#31 R1: .claude/settings.local.json から参照されているフックは WARN にしない', () => {
+    const repo = project()
+    writeFile(repo, '.claude/hooks/local-only.sh', '#!/bin/bash\n')
+    writeFile(repo, '.claude/settings.local.json', JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command: 'bash .claude/hooks/local-only.sh' }] }] } }))
+    const r = doctor(repo)
+    assert.equal(orphanBlock(r.out), null, r.out)
+  })
+
+  it('#31 R1: .sfk/config.json（customCommitChecks など）から参照されているフックは WARN にしない', () => {
+    const repo = project()
+    writeFile(repo, '.claude/hooks/commit-check.sh', '#!/bin/bash\n')
+    const p = path.join(repo, '.sfk/config.json')
+    const c = JSON.parse(fs.readFileSync(p, 'utf8'))
+    c.policy = { ...(c.policy ?? {}), customCommitChecks: [{ name: 'pj', command: 'bash .claude/hooks/commit-check.sh' }] }
+    fs.writeFileSync(p, `${JSON.stringify(c, null, 2)}\n`)
+    const r = doctor(repo)
+    assert.equal(orphanBlock(r.out), null, r.out)
+  })
+
+  it('#31 R1: WARN の文に、見た場所（4 つの設定ファイル）と、CI・package.json から呼んでいないか確かめることを書く', () => {
+    const repo = project()
+    writeFile(repo, '.claude/hooks/old-guard.sh', '#!/bin/bash\n')
     const block = orphanBlock(doctor(repo).out)
-    assert.ok(block === null || !/\.githooks\//.test(block), block)
+    assert.ok(block)
+    for (const src of ['.claude/settings.json', '.claude/settings.local.json', '.agents/hooks.json', '.sfk/config.json']) assert.ok(block.includes(src), `${src}\n${block}`)
+    assert.match(block, /CI・package\.json/)
+  })
+
+  it('#31 R1: [ ] や空白を含む名前でも、案内の git rm は挙げたファイルだけに当たる（参照されている別のファイルに当たらない）', () => {
+    const repo = project()
+    writeFile(repo, '.claude/hooks/a[1].sh', '#!/bin/bash\n')
+    writeFile(repo, '.claude/hooks/a1.sh', '#!/bin/bash\n')
+    writeFile(repo, '.claude/hooks/old hook.sh', '#!/bin/bash\n')
+    referenceFromClaude(repo, 'bash .claude/hooks/a1.sh')
+    git(repo, ['add', '-f', '--', ':(literal).claude/hooks/a[1].sh', '.claude/hooks/a1.sh', '.claude/hooks/old hook.sh'])
+    git(repo, ['commit', '-q', '-m', 'old hooks\n\nNo-Issue: テストの下準備'])
+    // 親から GIT_GLOB_PATHSPECS が渡っていても判定は変わらない
+    const r = spawnSync(BASH, [SFK_BIN, 'doctor'], { cwd: repo, env: cleanEnv({ HOME: repo, SFK_PROJECT_ROOT: repo, GIT_GLOB_PATHSPECS: '1' }), encoding: 'utf8', timeout: 60000 })
+    const block = orphanBlock(r.stdout)
+    assert.ok(block, r.stdout)
+    assert.match(block, /（2 件）/)
+    assert.doesNotMatch(block, /- \.claude\/hooks\/a1\.sh/)
+    const cmd = block.split('\n').map(l => l.trim()).find(l => l.startsWith('git rm -r --'))
+    assert.ok(cmd, block)
+    // 案内のコマンドを -n（消さずに対象だけ出す）で流す
+    const dry = spawnSync(BASH, ['-c', cmd.replace(/^git rm -r --/, 'git rm -r -n --')], { cwd: repo, env: cleanEnv({ HOME: repo }), encoding: 'utf8', timeout: 30000 })
+    assert.equal(dry.status, 0, dry.stderr)
+    const removed = dry.stdout.split('\n').filter(Boolean).sort()
+    assert.deepEqual(removed, ["rm '.claude/hooks/a[1].sh'", "rm '.claude/hooks/old hook.sh'"])
   })
 
   it('#31 R1: 追跡していない旧フックは、git rm ではなく rm -r で消すよう案内する', () => {
@@ -163,7 +217,7 @@ describe('#31 R1 doctor: 参照されなくなった旧フックの残り', () =
     writeFile(repo, '.claude/hooks/scratch.sh', '#!/bin/bash\n')
     const block = orphanBlock(doctor(repo).out)
     assert.ok(block)
-    assert.match(block, /^ {9}rm -r -- \.claude\/hooks\/scratch\.sh$/m)
+    assert.match(block, /^ {9}rm -r -- '\.claude\/hooks\/scratch\.sh'$/m)
     assert.doesNotMatch(block, /git rm/)
   })
 

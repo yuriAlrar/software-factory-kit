@@ -155,45 +155,65 @@ check_git_hooks_entry() {
 
 # doctor 用: sfk へ移ったあとに参照されなくなった旧フックの残りの確認（#31）。ok / warn のカウンタを更新する。
 # - .sfk/.githooks の sfk のフックが中継から効いているのに、旧式の .githooks/ が残っている（git が .githooks を使っていない）
-# - .claude/settings.json・.claude/settings.local.json・.agents/hooks.json のどこからも参照されていない
+# - .claude/settings.json・.claude/settings.local.json・.agents/hooks.json・.sfk/config.json のどこからも参照されていない
 #   .claude/hooks/*.sh・.agents/hooks/*.sh が残っている
-# 参照されているフック（と、参照されているフックが名前で読み込むスクリプト）は数えない。検知と案内だけで、消さない。
+# 参照されているフック（と、参照されているフックが名前で読み込むスクリプト）は数えない（消さない側に倒す）。
+# 検知と案内だけで、消さない。案内のコマンドは :(literal) を付け、[ ] や * を含む名前でも別のファイルに当たらないようにする。
 check_orphan_legacy_hooks() {
+  # パスの指定の解釈と位置を変える環境変数を外して git を呼ぶ（GIT_GLOB_PATHSPECS などで a[1].sh が a1.sh に当たらないように）
+  _orphan_git() {
+    (
+      unset GIT_LITERAL_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS GIT_ICASE_PATHSPECS \
+        GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_PREFIX GIT_NAMESPACE
+      exec git "$@"
+    )
+  }
+  # 案内のコマンドに書くパスを単引用符で囲む（単引用符を含むときは %q に任せる）
+  _orphan_quote() {
+    case "$1" in
+      *"'"*) printf '%q' "$1" ;;
+      *) printf "'%s'" "$1" ;;
+    esac
+  }
   local in_git=0 hooks_dir="" f name rel refs="" changed
-  if git -C "$PROJECT_ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  local ref_sources=".claude/settings.json・.claude/settings.local.json・.agents/hooks.json・.sfk/config.json"
+  if _orphan_git -C "$PROJECT_ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     in_git=1
     hooks_dir=$(sfk_git_hooks_dir "$PROJECT_ROOT" || true)
   fi
-  local -a orphans=()
+  local -a orphans=() githooks_files=()
 
   # 旧式の .githooks/
   if [ "$in_git" -eq 1 ] && [ -d "${PROJECT_ROOT}/.githooks" ] && [ -f "${PROJECT_ROOT}/.sfk/.githooks/commit-msg" ] \
     && sfk_commit_hook_ok "$PROJECT_ROOT" \
-    && [ "$(cd "${hooks_dir:-/nonexistent}" 2>/dev/null && pwd -P)" != "$(cd "${PROJECT_ROOT}/.githooks" && pwd -P)" ] \
-    && [ -n "$(find "${PROJECT_ROOT}/.githooks" -type f -print 2>/dev/null | head -n 1)" ]; then
-    orphans+=(".githooks")
+    && [ "$(cd "${hooks_dir:-/nonexistent}" 2>/dev/null && pwd -P)" != "$(cd "${PROJECT_ROOT}/.githooks" && pwd -P)" ]; then
+    while IFS= read -r f; do
+      [ -n "$f" ] && githooks_files+=("${f#"${PROJECT_ROOT}/"}")
+    done < <(find "${PROJECT_ROOT}/.githooks" -type f -print 2>/dev/null | LC_ALL=C sort)
+    [ "${#githooks_files[@]}" -gt 0 ] && orphans+=(".githooks")
   fi
 
   # 参照されていない .claude/hooks/*.sh・.agents/hooks/*.sh
-  local -a cands=() referenced=()
+  local -a cands=()
   for f in "${PROJECT_ROOT}"/.claude/hooks/*.sh "${PROJECT_ROOT}"/.agents/hooks/*.sh; do
     [ -f "$f" ] && cands+=("${f#"${PROJECT_ROOT}/"}")
   done
   if [ "${#cands[@]}" -gt 0 ]; then
-    for f in .claude/settings.json .claude/settings.local.json .agents/hooks.json; do
+    for f in .claude/settings.json .claude/settings.local.json .agents/hooks.json .sfk/config.json; do
       [ -f "${PROJECT_ROOT}/${f}" ] && refs="${refs}$(cat "${PROJECT_ROOT}/${f}" 2>/dev/null)"$'\n'
     done
     local -a state=()
     for rel in "${cands[@]}"; do
-      # 設定からは「hooks/<名前>」の形で書かれているものを参照とみなす（"$CLAUDE_PROJECT_DIR"/.claude/hooks/x.sh・../.agents/hooks/x.sh など）
+      # 設定からは「hooks/<名前>」の形で書かれているものを参照とみなす
+      # （"$CLAUDE_PROJECT_DIR"/.claude/hooks/x.sh・../.agents/hooks/x.sh・customCommitChecks の bash .claude/hooks/x.sh など）
       name=$(basename "$rel")
       if printf '%s' "$refs" | grep -Fq -- "hooks/${name}"; then state+=(1); else state+=(0); fi
     done
     # 参照されているフックが名前で読み込むスクリプト（. "$DIR/lib.sh" など）も参照とみなす（増えなくなるまで）
     changed=1
+    local i j
     while [ "$changed" -eq 1 ]; do
       changed=0
-      local i j
       for i in "${!cands[@]}"; do
         [ "${state[$i]}" -eq 1 ] || continue
         for j in "${!cands[@]}"; do
@@ -221,29 +241,43 @@ check_orphan_legacy_hooks() {
   echo "  [WARN] sfk へ移ったあとに参照されなくなった旧フックが残っています（${#orphans[@]} 件）:"
   for rel in "${orphans[@]}"; do
     if [ "$rel" = ".githooks" ]; then
-      echo "         - .githooks/（sfk のフックは .sfk/.githooks から動いていて、git はこの置き場を使っていません）"
+      local gh_list="" gh_shown=0
+      for f in "${githooks_files[@]}"; do
+        if [ "$gh_shown" -lt 10 ]; then
+          gh_list="${gh_list:+${gh_list}, }${f#.githooks/}"
+          gh_shown=$((gh_shown + 1))
+        fi
+      done
+      [ "${#githooks_files[@]}" -gt 10 ] && gh_list="${gh_list}, ほか $(( ${#githooks_files[@]} - 10 )) 件"
+      echo "         - .githooks/（中のファイル ${#githooks_files[@]} 件: ${gh_list}。sfk のフックは .sfk/.githooks から動いていて、git はこの置き場を使っていません）"
     else
-      echo "         - ${rel}（.claude/settings.json・.agents/hooks.json のどこからも参照されていません）"
+      echo "         - ${rel}（${ref_sources} のどこからも参照されていません）"
     fi
   done
   # 追跡しているものは git rm -r、追跡していないものは rm -r で案内する
   local -a tracked=() untracked=()
+  local listed
   for rel in "${orphans[@]}"; do
-    if [ "$in_git" -eq 1 ] && [ -n "$(git -C "$PROJECT_ROOT" ls-files -- "$rel" 2>/dev/null | head -n 1)" ]; then
+    listed=""
+    if [ "$in_git" -eq 1 ]; then
+      listed=$(_orphan_git --literal-pathspecs -C "$PROJECT_ROOT" ls-files -- "$rel" 2>/dev/null | head -n 1)
+    fi
+    if [ -n "$listed" ]; then
       tracked+=("$rel")
     else
       untracked+=("$rel")
     fi
   done
-  echo "         PJ 固有のフックとして使っていないなら、消してください（sfk update はこれらを消しません）:"
+  echo "         見たのは ${ref_sources} だけです。CI・package.json・ほかのスクリプトから呼んでいないかを確かめてから、"
+  echo "         PJ のルートで次を実行して消してください（sfk update はこれらを消しません）:"
   if [ "${#tracked[@]}" -gt 0 ]; then
     printf '         git rm -r --'
-    for rel in "${tracked[@]}"; do printf ' %q' "$rel"; done
+    for rel in "${tracked[@]}"; do printf ' %s' "$(_orphan_quote ":(literal)${rel}")"; done
     printf '\n'
   fi
   if [ "${#untracked[@]}" -gt 0 ]; then
     printf '         rm -r --'
-    for rel in "${untracked[@]}"; do printf ' %q' "$rel"; done
+    for rel in "${untracked[@]}"; do printf ' %s' "$(_orphan_quote "$rel")"; done
     printf '\n'
   fi
   warn=$((warn + 1))
