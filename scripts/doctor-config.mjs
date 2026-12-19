@@ -22,6 +22,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { CONFIG_REL_PATH, parseRemoteUrl, resolveProjectRoot } from './config.mjs'
+import { classifyWatchPath } from './watch-paths.mjs'
 
 /** @typedef {{ level: 'OK' | 'WARN' | 'INFO', message: string, code: string }} Finding */
 
@@ -387,13 +388,14 @@ function checkWatchPaths(root, watchPaths) {
   const present = []
   const missing = []
   for (const entry of watchPaths) {
-    if (typeof entry !== 'string' || entry.trim() === '') continue
-    if (/[*?[]/.test(entry) || entry.startsWith(':')) {
+    // 実在の判定は init の絞り込み（watch-paths.mjs）と同じものを使う
+    const { kind } = classifyWatchPath(root, entry)
+    if (kind === 'ignored') continue
+    if (kind === 'pattern') {
       findings.push({ level: 'INFO', code: 'R3', message: `commands.testWatchPaths の ${entry} はパターンのため、実在を確かめませんでした` })
       continue
     }
-    const rel = entry.trim().replace(/^\.\//, '').replace(/\/+$/, '')
-    if (fs.existsSync(path.resolve(root, rel === '' ? '.' : rel))) present.push(entry)
+    if (kind === 'present') present.push(entry)
     else missing.push(entry)
   }
   if (missing.length > 0) {

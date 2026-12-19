@@ -22,16 +22,13 @@
     }
   },
   "commands": {
-    "test": "python -m pytest -p no:cacheprovider -q",
-    "testChanged": "python -m pytest -p no:cacheprovider -q",
-    "lint": "ruff check .",
+    "test": "bash .sfk/kit/scripts/python-preset.sh pytest -p no:cacheprovider -q",
+    "testChanged": "bash .sfk/kit/scripts/python-preset.sh pytest -p no:cacheprovider -q",
+    "lint": "bash .sfk/kit/scripts/python-preset.sh ruff-changed",
     "typecheck": "pyright",
-    "preCommitTest": "python -m pytest -p no:cacheprovider -q",
+    "preCommitTest": "bash .sfk/kit/scripts/python-preset.sh pytest -p no:cacheprovider -q",
     "testWatchPaths": [
       "src",
-      "service",
-      "cms",
-      "payment",
       "test",
       "tests",
       "pyproject.toml",
