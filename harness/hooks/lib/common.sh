@@ -251,3 +251,94 @@ sfk_commit_hook_ok() {
   dir=$(sfk_git_hooks_dir "$1") || return 1
   [ -x "${dir}/commit-msg" ] && sfk_hook_is_sfk "${dir}/commit-msg"
 }
+
+# init がシムとして置き、PJ にコミットすべきファイルを 1 行 1 件で出力する（#5）。
+# 一覧は scripts/upgrade-templates.mjs が置くもの（シム・JSON 設定・無ければ補完するテンプレート・.gitignore）と
+# sync/init.sh が作る .sfk/config.json に合わせる。自動同期のもの（.sfk/kit/・.sfk/.githooks/・.worktreeinclude など）は含めない。
+sfk_committed_shim_paths() {
+  printf '%s\n' \
+    .sfk/config.json \
+    .sfk/sfk \
+    .sfk/sync.sh \
+    .sfk/run-hook.sh \
+    .claude/settings.json \
+    .agents/hooks.json \
+    .agents/skills.json \
+    .vscode/tasks.json \
+    orca.yaml \
+    .github/ISSUE_TEMPLATE/feature.yml \
+    .github/workflows/sfk-policy.yml \
+    docs/agents/issue-tracker.md \
+    docs/agents/domain.md \
+    .gitignore
+}
+
+# git を、パスの指定の解釈と位置を変える環境変数を外して実行する（#5）。
+# GIT_GLOB_PATHSPECS などが親から渡っていると、--literal-pathspecs とぶつかって失敗したり、パスが別の意味になったりするため。
+sfk_git_plain() {
+  (
+    unset GIT_LITERAL_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS GIT_ICASE_PATHSPECS \
+      GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_PREFIX GIT_NAMESPACE
+    exec git "$@"
+  )
+}
+
+# 引数 $1: ディレクトリ。git を使わずに、そこか、その上のディレクトリに .git（ディレクトリでもファイルでもよい）があれば 0 を返す（#5）。
+# git が失敗する状態（safe.directory での拒否・壊れた HEAD など）でも「リポジトリの中」と判断できるようにするため。
+sfk_inside_git_dir_tree() {
+  local d
+  d=$(cd "$1" 2>/dev/null && pwd -P) || return 1
+  while :; do
+    [ -e "${d}/.git" ] && return 0
+    [ "$d" = "/" ] && return 1
+    d=$(dirname "$d")
+  done
+}
+
+# 引数 $1: PJ のルート。sfk_committed_shim_paths のうち、ルートにあるのに git が追跡していないもの（git ls-files に出ない）を
+# 1 行 1 件「<種類>\t<パス>」で出力する（#5）。種類は次のどちらか。無いファイルは数えない（有無は doctor のほかの項目が見る）。
+#   UNTRACKED: 追跡しておらず、.gitignore でも外れていない（コミットすべきもの）
+#   IGNORED:   追跡しておらず、.gitignore で外れている（PJ がわざと外しているかもしれないもの）
+# 戻り値: 0 = 確かめた（出力が空なら全部追跡している）、1 = git のリポジトリでない（確かめない）、
+#         2 = リポジトリの中なのに git が無い・失敗して確かめられなかった（「未追跡なし」とは区別する）
+# 「リポジトリの中か」は git を使わずに .git の有無で決める（sfk_inside_git_dir_tree）。
+# リポジトリの中で rev-parse・ls-files・check-ignore のどれかが失敗したら 2 にする。
+sfk_shim_tracking_status() {
+  local root="${1:-${SFK_PROJECT_ROOT:-.}}" rel tracked ignored rc
+  sfk_inside_git_dir_tree "$root" || return 1
+  command -v git >/dev/null 2>&1 || return 2
+  sfk_git_plain -C "$root" rev-parse --is-inside-work-tree >/dev/null 2>&1 || return 2
+  local -a present=() untracked=()
+  while IFS= read -r rel; do
+    [ -e "${root}/${rel}" ] && present+=("$rel")
+  done < <(sfk_committed_shim_paths)
+  [ "${#present[@]}" -gt 0 ] || return 0
+  # ls-files の出力は -C のディレクトリからの相対（ルートがリポジトリのサブディレクトリでも rel とそろう）
+  tracked=$(sfk_git_plain --literal-pathspecs -C "$root" ls-files -- "${present[@]}" 2>/dev/null) || return 2
+  for rel in "${present[@]}"; do
+    printf '%s\n' "$tracked" | grep -Fxq -- "$rel" || untracked+=("$rel")
+  done
+  [ "${#untracked[@]}" -gt 0 ] || return 0
+  # check-ignore の終了コード: 0 = 外れているものがある、1 = 無い、それ以外 = 失敗
+  rc=0
+  ignored=$(sfk_git_plain -C "$root" check-ignore -- "${untracked[@]}" 2>/dev/null) || rc=$?
+  [ "$rc" -le 1 ] || return 2
+  for rel in "${untracked[@]}"; do
+    if printf '%s\n' "$ignored" | grep -Fxq -- "$rel"; then
+      printf 'IGNORED\t%s\n' "$rel"
+    else
+      printf 'UNTRACKED\t%s\n' "$rel"
+    fi
+  done
+  return 0
+}
+
+# 引数 $1 以降: パス。コミットするための git add のコマンドを 1 行で出力する。
+sfk_git_add_command() {
+  local p
+  printf 'git add --'
+  for p in "$@"; do
+    printf ' %q' "$p"
+  done
+  printf '\n'
+}

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { after, before, describe, it } from 'node:test'
+import { git } from './helpers/version.mjs'
 import { cleanup, cloneProject, makeKit, makeTemplateProject, mkTmp, readF, runSfk } from './helpers/shim94.mjs'
 
 after(cleanup)
@@ -12,6 +13,9 @@ let tpl
 before(() => {
   kit = makeKit({ instrument: false })
   tpl = makeTemplateProject(kit)
+  // 導入を終えた PJ に合わせ、置かれたシムをコミットしておく（未コミットだと #5 の WARN が数に入るため）
+  git(tpl, ['add', '-A'])
+  git(tpl, ['commit', '-q', '-m', 'sfk 導入\n\nNo-Issue: テストの下準備'])
 })
 
 const SHIMS = ['.sfk/sync.sh', '.sfk/sfk', '.sfk/run-hook.sh']
