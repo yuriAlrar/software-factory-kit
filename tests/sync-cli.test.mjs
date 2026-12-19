@@ -86,7 +86,7 @@ describe('init / sync / sfk CLI / Worktree / Git hooks E2E', () => {
 
     // プリセット反映確認
     const cfg = JSON.parse(fs.readFileSync(path.join(repo, '.sfk/config.json'), 'utf8'))
-    assert.equal(cfg.commands.lint, 'ruff check .')
+    assert.equal(cfg.commands.lint, 'bash .sfk/kit/scripts/python-preset.sh ruff-changed')
     assert.equal(cfg.kit.feedbackRepo, 'yuriAlrar/software-factory-kit')
 
     // git status に自動同期ファイルが出ないこと
