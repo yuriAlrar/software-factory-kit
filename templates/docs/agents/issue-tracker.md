@@ -4,7 +4,7 @@
 
 ## 基本コマンド
 
-- **Issue 作成**: `gh issue create --title "..." --body-file "$TMPDIR/issue.md"`
+- **Issue 作成**: `gh issue create --title "..." --body-file "<一時フォルダ>/issue.md"`（`<一時フォルダ>` は `mktemp -d "$TMPDIR/issue.XXXXXX"` で作った自分だけのフォルダのパス。`$TMPDIR` の直下に決まった名前で置かない）
 - **Issue 参照**: `gh issue view <number> --json number,title,body,labels,comments`
 - **Issue 一覧**: `gh issue list --state open --json number,title,labels`
 - **コメント追記**: `gh issue comment <number> --body "..."`
