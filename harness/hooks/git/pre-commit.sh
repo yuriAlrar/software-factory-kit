@@ -11,11 +11,37 @@ ROOT=$(git rev-parse --show-toplevel 2>/dev/null || pwd -P)
 cd "$ROOT" || exit 1
 export SFK_PROJECT_ROOT="$ROOT"
 
-# マージコミットはスキップ
-git rev-parse -q --verify MERGE_HEAD >/dev/null 2>&1 && exit 0
-
 test_cmd=$(sfk_config_get '.commands.preCommitTest' '')
 [ -z "$test_cmd" ] && exit 0
+
+# マージのコミットが、ぶつかりを直した（または自動の結果から手で変えた）ものかを見分ける。
+# 0: 直した / 判定できない（テストを流す側に倒す）、1: ぶつかりの無いマージ
+sfk_merge_was_resolved() {
+  local msg_file clean_by_msg=0 rc
+  msg_file=$(git rev-parse --git-path MERGE_MSG 2>/dev/null || true)
+  if [ -n "$msg_file" ] && [ -r "$msg_file" ]; then
+    # 新しい git は「# Conflicts:」、古い git は「Conflicts:」と書く
+    grep -Eq '^#?[[:space:]]*Conflicts:' "$msg_file" 2>/dev/null && return 0
+    clean_by_msg=1
+  fi
+  # AUTO_MERGE（マージの自動の結果）があれば、インデックスとの差で手直しを見分ける
+  if git rev-parse -q --verify AUTO_MERGE >/dev/null 2>&1; then
+    git diff --cached --quiet AUTO_MERGE -- >/dev/null 2>&1
+    rc=$?
+    [ "$rc" -eq 0 ] && return 1
+    return 0
+  fi
+  [ "$clean_by_msg" -eq 1 ] && return 1
+  return 0
+}
+
+if git rev-parse -q --verify MERGE_HEAD >/dev/null 2>&1; then
+  if ! sfk_merge_was_resolved; then
+    echo "[テスト] マージのコミットなので、全件テストは流していません（ぶつかりを直したマージでは流します）。" >&2
+    exit 0
+  fi
+  echo "[テスト] ぶつかりを直したマージのコミットなので、全件テストの対象にします。" >&2
+fi
 
 # テスト対象パス（testWatchPaths が空なら全ファイル対象）
 paths=()
