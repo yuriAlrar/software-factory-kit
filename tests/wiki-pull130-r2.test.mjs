@@ -71,17 +71,28 @@ describe('#130 R2 使えない写しを clone し直す', () => {
     assert.equal(isUsableWikiClone(fx.wiki), true)
   })
 
-  it('#130 R2: .git が無くページだけが残った写しも、ページを移して clone し直す', () => {
+  it('#130 R2: .git が無くページだけが残ったフォルダは、移さず消さず、案内付きのエラーで止まる', () => {
     const fx = makeFixture(tmpDirs)
     fs.mkdirSync(fx.wiki, { recursive: true })
     fs.writeFileSync(path.join(fx.wiki, 'note.md'), 'keep')
 
     const res = runWiki(fx, ['pull'])
+    assert.notEqual(res.status, 0)
+    assert.ok(res.stderr.includes(fx.wiki), res.stderr)
+    assert.match(res.stderr, /移すか消して/)
+    assert.match(res.stderr, /wiki pull/)
+    assert.deepEqual(brokenDirs(fx.wiki), [])
+    assert.deepEqual(fs.readdirSync(fx.wiki), ['note.md'])
+    assert.equal(fs.readFileSync(path.join(fx.wiki, 'note.md'), 'utf8'), 'keep')
+  })
+
+  it('#130 R2: 写しの場所が空のフォルダなら、そのまま clone する', () => {
+    const fx = makeFixture(tmpDirs)
+    fs.mkdirSync(fx.wiki, { recursive: true })
+    const res = runWiki(fx, ['pull'])
     assert.equal(res.status, 0, res.output)
-    const moved = brokenDirs(fx.wiki)
-    assert.equal(moved.length, 1)
-    assert.equal(fs.readFileSync(path.join(moved[0], 'note.md'), 'utf8'), 'keep')
-    assert.ok(res.output.includes(moved[0]))
     assert.equal(isUsableWikiClone(fx.wiki), true)
+    assert.ok(fs.existsSync(path.join(fx.wiki, 'Review-knowledge-general.md')))
+    assert.deepEqual(brokenDirs(fx.wiki), [])
   })
 })

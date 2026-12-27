@@ -297,29 +297,28 @@ export function isUsableWikiClone(localDir) {
   }
 }
 
-/** 写しの中に、`.git` の外の通常ファイル（ページなど）が 1 つでもあるか */
+/**
+ * 写しの中に、`.git` の外のファイル（ページなど。フォルダ以外は全て数える）が 1 つでもあるか。
+ * 中を読めず判定できないときは null（残す側に倒す）。
+ * @param {string} localDir
+ * @returns {boolean | null}
+ */
 export function hasFilesOutsideGit(localDir) {
   const walk = (dir, top) => {
-    let entries
-    try {
-      entries = fs.readdirSync(dir, { withFileTypes: true })
-    }
-    catch {
-      return false
-    }
+    const entries = fs.readdirSync(dir, { withFileTypes: true })
     for (const entry of entries) {
       if (top && entry.name === '.git') continue
-      const full = path.join(dir, entry.name)
-      if (entry.isDirectory()) {
-        if (walk(full, false)) return true
-      }
-      else {
-        return true
-      }
+      if (!entry.isDirectory()) return true
+      if (walk(path.join(dir, entry.name), false)) return true
     }
     return false
   }
-  return walk(localDir, true)
+  try {
+    return walk(localDir, true)
+  }
+  catch {
+    return null
+  }
 }
 
 /** 壊れた写しを移す先（`<写し>.broken-<日時>`。あれば番号を足す） */
@@ -342,14 +341,33 @@ function cloneWiki(root, localDir) {
 
 const cloneFailedMessage = result => `Wiki を clone できません（GitHub リポジトリで Wiki が有効化され、最初の 1 ページが作られているか確認してください）。\n${result.stderr.trim()}`
 
+/** 写しを直さずに止める（#130 R2 の印が無い・判定できないとき。R3 の案内付き） */
+function refuseRepair(localDir, reason) {
+  return new Error(`写し（${localDir}）は使える git リポジトリではありませんが、${reason}ため、移したり消したりせずに止めました。REVIEW_KNOWLEDGE_DIR の指定が正しいかを確かめてください。sfk の写しなら、写しを別の場所へ移すか消して、もう一度 .sfk/sfk wiki pull を流してください。`)
+}
+
 /**
  * 使えない写しを clone し直して直す（#130 R2・R3）。
+ * 移す・置き換えるのは sfk が作った写しの印（`.git` がフォルダとしてある）があるときだけ。
  * ページのファイルが残っていれば消さずに別の名前へ移し、移した場所を表示する。無ければそのまま置き換える。
+ * 印が無いとき・中を読めず判定できないときは、何も動かさずにエラーで止める。
  */
 function repairClone(root, localDir) {
+  let gitStat = null
+  try {
+    gitStat = fs.lstatSync(path.join(localDir, '.git'))
+  }
+  catch (error) {
+    if (error.code !== 'ENOENT') throw refuseRepair(localDir, `中を読めず判定できない（${error.message}）`)
+  }
+  if (gitStat === null) throw refuseRepair(localDir, 'sfk が作った写しの印（.git のフォルダ）が無い')
+  if (!gitStat.isDirectory()) throw refuseRepair(localDir, '.git がフォルダではない（別のリポジトリの worktree などの）')
+  const hasFiles = hasFilesOutsideGit(localDir)
+  if (hasFiles === null) throw refuseRepair(localDir, '中を読めず、ページのファイルが残っているかを判定できない')
+
   let movedTo = null
   try {
-    if (hasFilesOutsideGit(localDir)) {
+    if (hasFiles) {
       movedTo = brokenDirFor(localDir)
       fs.renameSync(localDir, movedTo)
       console.error(`[レビューのナレッジ] 写し（${localDir}）が壊れていたので、残っていたファイルを ${movedTo} へ移して clone し直します。push していないページがあれば、そこから写し直してください。`)
@@ -369,8 +387,28 @@ function repairClone(root, localDir) {
   }
 }
 
+/** 写しの場所の状態: 'missing'（無い）・'empty'（空のフォルダ）・'other'（それ以外） */
+function localDirState(localDir) {
+  let stat
+  try {
+    stat = fs.lstatSync(localDir)
+  }
+  catch (error) {
+    if (error.code === 'ENOENT') return 'missing'
+    throw refuseRepair(localDir, `中を読めず判定できない（${error.message}）`)
+  }
+  if (!stat.isDirectory()) throw refuseRepair(localDir, '写しの場所がフォルダではない')
+  try {
+    return fs.readdirSync(localDir).length === 0 ? 'empty' : 'other'
+  }
+  catch (error) {
+    throw refuseRepair(localDir, `中を読めず判定できない（${error.message}）`)
+  }
+}
+
 function pull(root, localDir) {
-  if (!fs.existsSync(localDir)) {
+  const state = localDirState(localDir)
+  if (state === 'missing' || state === 'empty') {
     const result = cloneWiki(root, localDir)
     if (result.status !== 0) throw new Error(cloneFailedMessage(result))
     return
@@ -395,7 +433,7 @@ function continueRebaseResolvingHistory(localDir) {
     }
     fs.writeFileSync(file, resolved)
     gitIn(localDir, ['add', `${HISTORY_PAGE}.md`])
-    const result = run('git', ['-C', localDir, '-c', 'core.editor=true', 'rebase', '--continue'])
+    const result = run('git', ['-C', localDir, '-c', 'core.editor=true', 'rebase', '--continue'], { env: wikiGitEnv() })
     if (result.status === 0) return
   }
   throw new Error('rebase を続けられません。')
