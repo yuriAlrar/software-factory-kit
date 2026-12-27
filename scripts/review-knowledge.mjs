@@ -343,16 +343,18 @@ const cloneFailedMessage = result => `Wiki を clone できません（GitHub �
 
 /** 写しを直さずに止める（#130 R2 の印が無い・判定できないとき。R3 の案内付き） */
 function refuseRepair(localDir, reason) {
-  return new Error(`写し（${localDir}）は使える git リポジトリではありませんが、${reason}ため、移したり消したりせずに止めました。REVIEW_KNOWLEDGE_DIR の指定が正しいかを確かめてください。sfk の写しなら、写しを別の場所へ移すか消して、もう一度 .sfk/sfk wiki pull を流してください。`)
+  return new Error(`写し（${localDir}）は使える git リポジトリではありませんが、${reason}ため、移したり消したりせずに止めました。REVIEW_KNOWLEDGE_DIR の指定が正しいかを確かめてください。sfk の写しなら、${repairHint(localDir)}`)
 }
 
 /**
  * 使えない写しを clone し直して直す（#130 R2・R3）。
  * 移す・置き換えるのは sfk が作った写しの印（`.git` がフォルダとしてある）があるときだけ。
  * ページのファイルが残っていれば消さずに別の名前へ移し、移した場所を表示する。無ければそのまま置き換える。
- * 印が無いとき・中を読めず判定できないときは、何も動かさずにエラーで止める。
+ * 印が無いとき・中を読めず判定できないとき・写しの場所がシンボリックリンクそのもののときは、何も動かさずにエラーで止める。
  */
 function repairClone(root, localDir) {
+  // リンクを外したりリンク先を移したりしない（残す側に倒す）
+  if (fs.lstatSync(localDir).isSymbolicLink()) throw refuseRepair(localDir, '写しの場所がシンボリックリンクである')
   let gitStat = null
   try {
     gitStat = fs.lstatSync(path.join(localDir, '.git'))
@@ -387,14 +389,25 @@ function repairClone(root, localDir) {
   }
 }
 
-/** 写しの場所の状態: 'missing'（無い）・'empty'（空のフォルダ）・'other'（それ以外） */
+/**
+ * 使えない写しの場所の状態: 'missing'（無い）・'empty'（空のフォルダ）・'other'（それ以外のフォルダ）。
+ * フォルダかはリンクをたどって見る（リンク先がフォルダならフォルダ）。フォルダでない・リンク先が無い・読めないときは止める。
+ */
 function localDirState(localDir) {
-  let stat
+  let isLink
   try {
-    stat = fs.lstatSync(localDir)
+    isLink = fs.lstatSync(localDir).isSymbolicLink()
   }
   catch (error) {
     if (error.code === 'ENOENT') return 'missing'
+    throw refuseRepair(localDir, `中を読めず判定できない（${error.message}）`)
+  }
+  let stat
+  try {
+    stat = fs.statSync(localDir)
+  }
+  catch (error) {
+    if (isLink && error.code === 'ENOENT') throw refuseRepair(localDir, '写しの場所のシンボリックリンクの先が無い')
     throw refuseRepair(localDir, `中を読めず判定できない（${error.message}）`)
   }
   if (!stat.isDirectory()) throw refuseRepair(localDir, '写しの場所がフォルダではない')
@@ -407,17 +420,18 @@ function localDirState(localDir) {
 }
 
 function pull(root, localDir) {
+  // 使える写しは、これまでどおり pull する（場所の守りは、使えないと分かったあとにだけ効かせる）
+  if (isUsableWikiClone(localDir)) {
+    gitIn(localDir, ['pull', '-q', '--rebase', '--autostash'])
+    return
+  }
   const state = localDirState(localDir)
   if (state === 'missing' || state === 'empty') {
     const result = cloneWiki(root, localDir)
     if (result.status !== 0) throw new Error(cloneFailedMessage(result))
     return
   }
-  if (!isUsableWikiClone(localDir)) {
-    repairClone(root, localDir)
-    return
-  }
-  gitIn(localDir, ['pull', '-q', '--rebase', '--autostash'])
+  repairClone(root, localDir)
 }
 
 function continueRebaseResolvingHistory(localDir) {

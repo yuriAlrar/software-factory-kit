@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { after, describe, it } from 'node:test'
-import { brokenDirs, git, makeFixture, runWiki } from './helpers/wiki-pull130.mjs'
+import { isUsableWikiClone } from '../scripts/review-knowledge.mjs'
+import { brokenDirs, emptyGitFiles, git, makeFixture, runWiki } from './helpers/wiki-pull130.mjs'
 
 const tmpDirs = []
 after(() => {
@@ -76,5 +77,53 @@ describe('#130 R2 sfk の写しの印が無いときは何も動かさない', (
     assert.match(res.stderr, /判定できない/)
     assert.equal(fs.readFileSync(path.join(sub, 'a.txt'), 'utf8'), 'keep')
     assert.ok(fs.existsSync(path.join(fx.wiki, '.git')))
+  })
+
+  it('#130 R2: リンクを通した、使えない写しでは、リンクもリンク先も動かさずエラーで止まる', () => {
+    const fx = makeFixture(tmpDirs)
+    const real = fx.wiki
+    assert.equal(runWiki(fx, ['pull']).status, 0)
+    emptyGitFiles(real)
+    fs.writeFileSync(path.join(real, 'draft.md'), 'keep')
+    const link = path.join(fx.base, 'wiki-link')
+    fs.symlinkSync(real, link)
+    fx.wiki = link
+
+    assertRefused(fx, runWiki(fx, ['pull']))
+    assert.ok(fs.lstatSync(link).isSymbolicLink(), 'リンクが外された')
+    assert.equal(fs.readlinkSync(link), real)
+    assert.ok(fs.lstatSync(real).isDirectory())
+    assert.equal(fs.readFileSync(path.join(real, 'draft.md'), 'utf8'), 'keep')
+    assert.ok(fs.lstatSync(path.join(real, '.git')).isDirectory())
+    assert.deepEqual(brokenDirs(real), [])
+  })
+
+  it('#130 R2: リンクの先が無いときは、リンクを動かさずエラーで止まる', () => {
+    const fx = makeFixture(tmpDirs)
+    const link = path.join(fx.base, 'wiki-link')
+    const target = path.join(fx.base, 'gone')
+    fs.symlinkSync(target, link)
+    fx.wiki = link
+
+    assertRefused(fx, runWiki(fx, ['pull']))
+    assert.ok(fs.lstatSync(link).isSymbolicLink())
+    assert.equal(fs.readlinkSync(link), target)
+    assert.ok(!fs.existsSync(target))
+  })
+
+  it('#130 R2: リンクの先が空のフォルダなら、clone される（リンクはそのまま）', () => {
+    const fx = makeFixture(tmpDirs)
+    const real = path.join(fx.base, 'empty-target')
+    fs.mkdirSync(real)
+    const link = path.join(fx.base, 'wiki-link')
+    fs.symlinkSync(real, link)
+    fx.wiki = link
+
+    const res = runWiki(fx, ['pull'])
+    assert.equal(res.status, 0, res.output)
+    assert.ok(fs.lstatSync(link).isSymbolicLink())
+    assert.equal(fs.readlinkSync(link), real)
+    assert.equal(isUsableWikiClone(real), true)
+    assert.ok(fs.existsSync(path.join(real, 'Review-knowledge-general.md')))
   })
 })

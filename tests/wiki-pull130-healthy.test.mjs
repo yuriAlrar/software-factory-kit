@@ -38,4 +38,23 @@ describe('#130 受け入れ条件 3 壊れていない写しの動きは今と�
     assert.ok(files.includes('Review-knowledge-security.md'))
     assert.ok(files.includes('Review-knowledge.md'), '目次が作られていない')
   })
+
+  it('#130 受け入れ条件 3: REVIEW_KNOWLEDGE_DIR がシンボリックリンクを通して正常な写しを指すとき、pull が成功し何も移されない', () => {
+    const fx = makeFixture(tmpDirs)
+    const real = fx.wiki
+    assert.equal(runWiki(fx, ['pull']).status, 0)
+    const link = path.join(fx.base, 'wiki-link')
+    fs.symlinkSync(real, link)
+    fx.wiki = link
+
+    pushRemoteChange(fx, 'Review-knowledge-testing.md', '# テストコード\n')
+    const res = runWiki(fx, ['pull'])
+    assert.equal(res.status, 0, res.output)
+    assert.match(res.stdout, /最新にしました/)
+    assert.ok(fs.lstatSync(link).isSymbolicLink(), 'リンクが外された')
+    assert.equal(fs.readlinkSync(link), real)
+    assert.ok(fs.existsSync(path.join(real, 'Review-knowledge-testing.md')))
+    assert.deepEqual(brokenDirs(link), [])
+    assert.deepEqual(brokenDirs(real), [])
+  })
 })
