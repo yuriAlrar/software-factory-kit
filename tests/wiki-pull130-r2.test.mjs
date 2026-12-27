@@ -95,4 +95,20 @@ describe('#130 R2 使えない写しを clone し直す', () => {
     assert.ok(fs.existsSync(path.join(fx.wiki, 'Review-knowledge-general.md')))
     assert.deepEqual(brokenDirs(fx.wiki), [])
   })
+
+  it('#130 R2: 末尾 / 付きで指定した、リンクでない、ページの残る壊れた写しは、移されて clone し直される', () => {
+    const fx = makeFixture(tmpDirs)
+    assert.equal(runWiki(fx, ['pull']).status, 0)
+    emptyGitFiles(fx.wiki)
+    fs.writeFileSync(path.join(fx.wiki, 'draft.md'), 'keep')
+
+    const res = runWiki(fx, ['pull'], { REVIEW_KNOWLEDGE_DIR: `${fx.wiki}/` })
+    assert.equal(res.status, 0, res.output)
+    const moved = brokenDirs(fx.wiki)
+    assert.equal(moved.length, 1, `移した先が 1 つではない: ${moved.join(', ')}`)
+    assert.equal(fs.readFileSync(path.join(moved[0], 'draft.md'), 'utf8'), 'keep')
+    assert.ok(res.output.includes(moved[0]), `移した場所が表示されない:\n${res.output}`)
+    assert.equal(isUsableWikiClone(fx.wiki), true)
+    assert.ok(!fs.existsSync(path.join(fx.wiki, 'draft.md')))
+  })
 })

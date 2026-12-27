@@ -126,4 +126,23 @@ describe('#130 R2 sfk の写しの印が無いときは何も動かさない', (
     assert.equal(isUsableWikiClone(real), true)
     assert.ok(fs.existsSync(path.join(real, 'Review-knowledge-general.md')))
   })
+
+  it('#130 R2: 末尾 / 付きで指定した、リンク経由の使えない写しは、リンクもリンク先も動かない', () => {
+    const fx = makeFixture(tmpDirs)
+    const real = fx.wiki
+    assert.equal(runWiki(fx, ['pull']).status, 0)
+    // ページの無い壊れた写し（印があれば置き換えの対象になる形）
+    emptyGitFiles(real)
+    for (const name of fs.readdirSync(real)) if (name !== '.git') fs.rmSync(path.join(real, name), { recursive: true, force: true })
+    const link = path.join(fx.base, 'wiki-link')
+    fs.symlinkSync(real, link)
+    fx.wiki = link
+
+    const res = runWiki(fx, ['pull'], { REVIEW_KNOWLEDGE_DIR: `${link}/` })
+    assertRefused(fx, res)
+    assert.ok(fs.lstatSync(link).isSymbolicLink(), 'リンクが外された')
+    assert.equal(fs.readlinkSync(link), real)
+    assert.ok(fs.lstatSync(path.join(real, '.git')).isDirectory(), 'リンク先が消された')
+    assert.deepEqual(brokenDirs(real), [])
+  })
 })

@@ -46,7 +46,8 @@ export function repoSlugOf(remoteUrl, fallbackName = 'project') {
 
 /** プロジェクトごとの Wiki ローカルキャッシュパスを解決する */
 export function resolveLocalDir(root = resolveProjectRoot()) {
-  if (process.env.REVIEW_KNOWLEDGE_DIR) return process.env.REVIEW_KNOWLEDGE_DIR
+  // 末尾の / などを落として正規化する（"link/" だとリンクをたどってしまい、移す先も写しの中を指すため。#130）
+  if (process.env.REVIEW_KNOWLEDGE_DIR) return path.resolve(process.env.REVIEW_KNOWLEDGE_DIR)
   const result = spawnSync('git', ['-C', root, 'remote', 'get-url', 'origin'], { encoding: 'utf8' })
   const url = result.status === 0 ? result.stdout.trim() : null
   const slug = repoSlugOf(url, path.basename(root))
