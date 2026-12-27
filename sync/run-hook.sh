@@ -24,7 +24,8 @@ notices=()
 # SessionStart 時は stdin を消費しないよう </dev/null で同期＆テンプレート更新チェックを実行
 if [ "$EVENT" = "session-start" ]; then
   if [ -f "${PROJECT_ROOT}/.sfk/sync.sh" ]; then
-    status_file=$(mktemp 2>/dev/null || mktemp -t sfk-status)
+    # macOS の mktemp は「mktemp」「mktemp -t <接頭辞>」では TMPDIR を見ない。テンプレートを明示して TMPDIR の下に作る (#90)
+    status_file=$(mktemp "${TMPDIR:-/tmp}/sfk-status.XXXXXXXXXX" 2>/dev/null) || status_file=""
     bash "${PROJECT_ROOT}/.sfk/sync.sh" --quiet --no-upgrade-check --status-file "$status_file" </dev/null 2>/dev/null || true
     if [ -f "$status_file" ]; then
       sync_state=$(sed -n 's/^state=//p' "$status_file" | head -1)
