@@ -53,22 +53,56 @@ describe('#57 R8 コミットのガードは、実際に git が使うフック�
   }
   const COMMIT = 'git commit -m "msg"'
 
-  it('#57 R8: hooksPath 無し・共通フック置き場に中継 → 親のチェックアウトでも、リンクされた worktree でも通す', () => {
+  // #62: コミットは .sfk/sfk commit に一本化された。ガードは git commit を引数を問わず止め、
+  // フックを通すことは sfk commit が .sfk/.githooks を直接確かめて行う（共通フック置き場の中継には頼らない）。
+  function stageAndMsg(root, name = 'new.txt') {
+    // sfk commit は GIT_CONFIG* を外すので、作者はグローバル設定や GIT_CONFIG_* に頼らずリポジトリのローカル設定で決める
+    git(root, ['config', '--local', 'user.name', 'Test'])
+    git(root, ['config', '--local', 'user.email', 'test@example.com'])
+    writeFile(root, name, `${name}\n`)
+    git(root, ['add', name])
+    writeFile(root, 'msg.txt', '#57 R8 の確認\n')
+  }
+  const headOf = root => git(root, ['rev-parse', 'HEAD'])
+
+  it('#57 R8: 共通フック置き場に中継があっても git commit は止める。決まった形の .sfk/sfk commit -F は通す（親でも worktree でも）', () => {
     const dir = plainRepo()
     putHook(path.join(dir, '.git/hooks/commit-msg'), relaySrc)
     writeFile(dir, 'a.txt', 'a')
     commitQuiet(dir)
-    assert.equal(guard(dir, COMMIT).decision, 'allow')
+    assert.equal(guard(dir, COMMIT).decision, 'deny')
+    assert.ok(guard(dir, COMMIT).reason.includes('.sfk/sfk commit -F'))
+    assert.equal(guard(dir, '.sfk/sfk commit -F msg.txt').decision, 'allow')
     const wt = addWorktree(dir)
-    assert.equal(guard(wt, COMMIT).decision, 'allow')
+    assert.equal(guard(wt, COMMIT).decision, 'deny')
+    assert.equal(guard(wt, '.sfk/sfk commit -F msg.txt').decision, 'allow')
   })
 
-  it('#57 R8: フックが何も無いなら止める。理由に確かめた置き場のパスと ./.sfk/sfk update が出る', () => {
-    const dir = plainRepo()
-    const r = guard(dir, COMMIT)
-    assert.equal(r.decision, 'deny')
-    assert.ok(r.reason.includes(path.join(dir, '.git/hooks')), r.reason)
-    assert.ok(r.reason.includes('./.sfk/sfk update'), r.reason)
+  it('#57 R8: sfk commit は、親のチェックアウトでも、リンクされた worktree でも、その .sfk/.githooks の sfk のフックを通る（commit-msg が止めればコミットは増えない）', () => {
+    const repo = cloneRepo()
+    const wt = addWorktree(repo)
+    for (const root of [repo, wt]) {
+      stageAndMsg(root)
+      const before = headOf(root)
+      const r = runSfk(root, ['commit', '-F', 'msg.txt'])
+      // sfk のフック（commit-msg）が止める。R3・R4 の終了コード 2 ではなく git の終了コード
+      assert.notEqual(r.status, 0, `${root}\n${r.stdout}\n${r.stderr}`)
+      assert.notEqual(r.status, 2, `${root}\n${r.stderr}`)
+      assert.ok(`${r.stdout}${r.stderr}`.includes('決まりの確かめ'), `sfk の commit-msg フックの出力が無い: ${r.stderr}`)
+      assert.equal(headOf(root), before, `${root}: コミットが増えた`)
+    }
+  })
+
+  it('#57 R8: sfk の .sfk/.githooks が欠けているときは、sfk commit が終了コード 2 で止まり、理由に確かめたパスと ./.sfk/sfk update が出る', () => {
+    const repo = cloneRepo()
+    stageAndMsg(repo)
+    fs.rmSync(path.join(repo, '.sfk/.githooks/commit-msg'))
+    const before = headOf(repo)
+    const r = runSfk(repo, ['commit', '-F', 'msg.txt'])
+    assert.equal(r.status, 2, r.stderr)
+    assert.equal(headOf(repo), before)
+    assert.ok(r.stderr.includes(path.join(repo, '.sfk/.githooks/commit-msg')), r.stderr)
+    assert.ok(r.stderr.includes('./.sfk/sfk update'), r.stderr)
   })
 
   it('#57 R8: 中継が実行できない（権限無し）なら止める', () => {
@@ -84,31 +118,39 @@ describe('#57 R8 コミットのガードは、実際に git が使うフック�
     assert.equal(guard(dir, COMMIT).decision, 'deny')
   })
 
-  it('#57 R8: ローカル core.hooksPath=.sfk/.githooks（移行前）で、その worktree に sfk のフックがあれば通し、無い worktree は止める', () => {
-    const dir = plainRepo()
-    fs.writeFileSync(path.join(dir, '.gitignore'), '.sfk/.githooks/\n')
-    git(dir, ['config', 'core.hooksPath', '.sfk/.githooks'])
-    assert.equal(guard(dir, COMMIT).decision, 'deny', '無い')
-    putHook(path.join(dir, '.sfk/.githooks/commit-msg'), sfkHookSrc)
-    assert.equal(guard(dir, COMMIT).decision, 'allow')
-    writeFile(dir, 'a.txt', 'a')
-    commitQuiet(dir)
-    git(dir, ['add', '-f', '.sfk/.githooks/commit-msg']) // 追跡して worktree にも出るようにしない（無い worktree を作る）
-    git(dir, ['reset', '-q', '.sfk/.githooks/commit-msg'])
-    const wt = addWorktree(dir, { hooks: false })
-    assert.equal(fs.existsSync(path.join(wt, '.sfk/.githooks/commit-msg')), false)
-    assert.equal(guard(wt, COMMIT).decision, 'deny')
+  it('#57 R8: ローカル core.hooksPath=.sfk/.githooks（移行前）でも sfk commit は .sfk/.githooks を使う。その worktree に sfk のフックが無ければ止まる', () => {
+    const repo = cloneRepo()
+    git(repo, ['config', '--local', 'core.hooksPath', '.sfk/.githooks'])
+    stageAndMsg(repo)
+    const before = headOf(repo)
+    const r = runSfk(repo, ['commit', '-F', 'msg.txt'])
+    assert.notEqual(r.status, 0, r.stderr)
+    assert.notEqual(r.status, 2, '.sfk/.githooks は揃っているので R4 では止まらない')
+    assert.equal(headOf(repo), before)
+
+    const wt = addWorktree(repo)
+    fs.rmSync(path.join(wt, '.sfk/.githooks'), { recursive: true, force: true })
+    stageAndMsg(wt)
+    const wtBefore = headOf(wt)
+    const r2 = runSfk(wt, ['commit', '-F', 'msg.txt'])
+    assert.equal(r2.status, 2, r2.stderr)
+    assert.equal(headOf(wt), wtBefore)
+    assert.ok(r2.stderr.includes('./.sfk/sfk update'), r2.stderr)
   })
 
-  it('#57 R8: core.hooksPath=.husky で .husky/commit-msg が sfk のものでないなら止める。理由に .husky が出る', () => {
-    const dir = plainRepo()
-    git(dir, ['config', 'core.hooksPath', '.husky'])
-    writeFile(dir, '.husky/commit-msg', '#!/bin/sh\nnpx commitlint\n', 0o755)
-    putHook(path.join(dir, '.git/hooks/commit-msg'), relaySrc) // 共通フック置き場に中継があっても、git は使わない
-    const r = guard(dir, COMMIT)
-    assert.equal(r.decision, 'deny')
-    assert.ok(r.reason.includes('.husky'), r.reason)
-    assert.ok(r.reason.includes('./.sfk/sfk update'), r.reason)
+  it('#57 R8: core.hooksPath=.husky で .husky/commit-msg が別物でも、sfk commit は .husky のフックを動かさず .sfk/.githooks のフックを通す', () => {
+    const repo = cloneRepo()
+    git(repo, ['config', '--local', 'core.hooksPath', '.husky'])
+    const mark = path.join(repo, 'husky-ran.txt')
+    writeFile(repo, '.husky/commit-msg', `#!/bin/sh\necho ran > ${JSON.stringify(mark)}\nexit 0\n`, 0o755)
+    putHook(path.join(repo, '.git/hooks/commit-msg'), relaySrc)
+    stageAndMsg(repo)
+    const before = headOf(repo)
+    const r = runSfk(repo, ['commit', '-F', 'msg.txt'])
+    assert.notEqual(r.status, 0, '.sfk/.githooks の commit-msg が止めるはず')
+    assert.notEqual(r.status, 2, r.stderr)
+    assert.equal(headOf(repo), before)
+    assert.equal(fs.existsSync(mark), false, '.husky のフックが動いた')
   })
 
   it('#57 R8: --no-verify・-n・core.hooksPath を含むコマンドは、フックが正しくても止める', () => {
