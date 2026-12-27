@@ -18,6 +18,7 @@
   ```bash
   git fetch origin && git switch -c feature/issue<N> --no-track <git.branchFrom> && git branch --show-current
   ```
+  ブランチを切る前に、触るファイルについて起点と宛先の差を確かめます（下の手順 1）。
 - PR の本文には `issue: #N` の行を書きます。`git.releaseBranches`（`main`・`staging` 等）には直接コミットしません。
   - 宛先がリポジトリのデフォルトブランチ（多くは `main`）の PR では、マージで issue が閉じるよう `Closes #N` の行も書きます（`issue: #N` だけでは閉じません）。1 つの issue を複数の PR に分けていて、まだ閉じたくないときは代わりに `Refs #N` と書きます。
   - 宛先がデフォルトブランチでない PR（`staging` 宛て、積み重ねた `feature/issue<M>` 宛てなど）には `Closes` を書きません（効かないため。閉じるのはリリース PR 側）。
@@ -99,6 +100,10 @@
 
 1. **仕様**
    - **最初に、開いた PR を確かめます**: `gh pr list --state open --json number,title,headRefName,files` で開いた PR を見ます。変更するファイルや目的が重なる PR があれば、その PR 番号と関係（前提・衝突・重複）を仕様に書きます（`spec-writer` への依頼にも添える）。メインがフォローアップの作業を提案する前にも同じ確認を行い、重なる PR があれば提案にその番号と関係を書きます。
+   - **ブランチを切る前に、起点と宛先の差を確かめます**（シングルエージェントでも同じ）: `git.branchFrom`（起点）と `git.defaultBaseBranch`（宛先）が違う運用では、`git fetch origin` のあと、作業で触るファイルについて `git diff --stat <branchFrom> <defaultBaseBranch> -- <パス>` を見ます（宛先は `origin/<defaultBaseBranch>` で比べる）。起点と宛先が同じブランチなら、この確認は要りません。
+     - 差が 0 行なら、確かめずに起点から切ります。
+     - 差があれば、差の行数を添えて、起点をどちらにするかをユーザーに確かめます。宛先にだけある未リリースの変更の上に実装しないと、宛先への PR で衝突しやすく、宛先の環境でも確かめにくいためです。
+     - 起点を `defaultBaseBranch` にしたとき: 切るコマンドの `<git.branchFrom>` を `origin/<defaultBaseBranch>` に替えます。その作業は、宛先が起点に入るより先に、起点へ出せません（宛先にだけある変更を含むため）。PR 本文に、起点を宛先にした理由を 1 行書きます。PR の宛先は `.sfk/sfk pr-base` が返すもののままでよい（下に積んだ issue のブランチが無ければ `defaultBaseBranch` を返す）。
    - `spec-writer` に、ユーザーの指示を原文のまま渡します（issue 番号と対象箇所が分かっていれば添える）。
    - **ハーネス（`sfk`）に機能を足す作業では、仕様を決める前に、IDE（Claude Code・Antigravity・VSCode・Orca）がすでに同じ機能を持っていないかを資料で確かめます**（シングルエージェントでも同じ）。持っていれば自前で作らず、IDE の機能に任せて `sfk` は設定の配布と検知にとどめます。確かめた結果は issue 本文（「今の挙動との関係」か「対象外」）に書きます。参照先:
      - Claude Code: <https://code.claude.com/docs>（設定・フック・worktree など）と `claude --help`
