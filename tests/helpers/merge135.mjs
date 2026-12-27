@@ -15,7 +15,7 @@ export const SKIP_LINE = 'マージのコミットなので、全件テストは
  * conflict が true なら両方で同じ行を変え、false なら別ファイルを変える。
  * test: 'pass' | 'fail' | null（null は commands.preCommitTest を置かない）
  */
-export function setupRepo({ conflict, test = 'pass' }) {
+export function setupRepo({ conflict, test = 'pass', watch = null }) {
   const dir = mkTmp('sfk135-')
   gitInit(dir)
   fs.writeFileSync(path.join(dir, '.git/info/exclude'), '.sfk/\n')
@@ -24,6 +24,7 @@ export function setupRepo({ conflict, test = 'pass' }) {
   const commands = {}
   if (test === 'pass') commands.preCommitTest = `echo ran >> '${marker}'`
   if (test === 'fail') commands.preCommitTest = `echo ran >> '${marker}'; echo 'not ok 1 - broken'; exit 1`
+  if (watch) commands.testWatchPaths = watch
   fs.writeFileSync(path.join(dir, '.sfk/config.json'), JSON.stringify({ commands }, null, 2))
 
   fs.writeFileSync(path.join(dir, 'a.txt'), 'base\n')

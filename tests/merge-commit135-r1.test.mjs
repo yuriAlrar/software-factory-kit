@@ -79,4 +79,21 @@ describe('#135 R1 ぶつかりを直したマージでは全件テストを流�
     assert.equal(r.status, 0, r.stderr)
     assert.equal(ran(marker), true)
   })
+
+  it('#135 R1: linked worktree でぶつかりを直したマージでも、MERGE_MSG を git-path で探して流す', () => {
+    const { dir, marker } = setupRepo({ conflict: true, test: 'pass' })
+    const wt = path.join(dir, '.git', 'wt135')
+    git(dir, ['worktree', 'add', '-q', '-b', 'side', wt, 'main'])
+    fs.mkdirSync(path.join(wt, '.sfk'), { recursive: true })
+    fs.copyFileSync(path.join(dir, '.sfk/config.json'), path.join(wt, '.sfk/config.json'))
+    resolveConflict(wt)
+    // AUTO_MERGE が無くても、worktree ごとの MERGE_MSG の Conflicts の行で見分ける
+    git(wt, ['update-ref', '-d', 'AUTO_MERGE'])
+    const msg = gitPath(wt, 'MERGE_MSG')
+    assert.equal(msg.startsWith(path.join(dir, '.git', 'worktrees')), true, msg)
+    assert.equal(fs.existsSync(path.join(wt, '.git', 'MERGE_MSG')), false, '.git はファイル')
+    const r = commit(wt)
+    assert.equal(r.status, 0, r.stderr)
+    assert.equal(ran(marker), true)
+  })
 })
