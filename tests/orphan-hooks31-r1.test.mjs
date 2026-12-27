@@ -248,17 +248,34 @@ describe('#31 R1 doctor: 参照されなくなった旧フックの残り', () =
     assert.match(block, /git が失敗して/)
   })
 
-  it('#31 R1: safe.directory で git に拒まれるとき、追跡済みのフックに rm -r を案内せず、safe.directory を確かめるよう書く', () => {
+  /**
+   * safe.directory で git に拒まれる環境（所有者が違うとみなさせる）。システム・グローバルの設定
+   * （CI の /etc/gitconfig の safe.directory など）に左右されないよう、両方を外す。
+   * この環境で git が実際に拒まなければ null（その環境では確かめられないので飛ばす）。
+   */
+  function refusedGitEnv(repo) {
+    const globalConfig = path.join(makeTempDir('sfk-orphan31-gitcfg-'), 'gitconfig')
+    fs.writeFileSync(globalConfig, '')
+    const extra = { GIT_TEST_ASSUME_DIFFERENT_OWNER: '1', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: globalConfig }
+    const probe = spawnSync('git', ['-C', repo, 'rev-parse', '--git-dir'], { env: cleanEnv({ HOME: repo, ...extra }), encoding: 'utf8', timeout: 30000 })
+    return probe.status === 0 ? null : extra
+  }
+
+  it('#31 R1: safe.directory で git に拒まれるとき、追跡済みのフックに rm -r を案内せず、safe.directory を確かめるよう書く', (t) => {
     const repo = projectWithTrackedOrphan()
-    const block = orphanBlock(doctor(repo, { GIT_TEST_ASSUME_DIFFERENT_OWNER: '1' }).out)
+    const env = refusedGitEnv(repo)
+    if (!env) return t.skip('この環境の git は所有者の違いで拒まない')
+    const block = orphanBlock(doctor(repo, env).out)
     assertUnverifiedGuidance(block)
     assert.match(block, /safe\.directory/)
   })
 
-  it('#31 R1: 確かめられないものが複数あるとき、git rm を 1 行に 1 件ずつ案内する', () => {
+  it('#31 R1: 確かめられないものが複数あるとき、git rm を 1 行に 1 件ずつ案内する', (t) => {
     const repo = projectWithTrackedOrphan()
     writeFile(repo, '.agents/hooks/old-session.sh', '#!/bin/bash\n')
-    const block = orphanBlock(doctor(repo, { GIT_TEST_ASSUME_DIFFERENT_OWNER: '1' }).out)
+    const env = refusedGitEnv(repo)
+    if (!env) return t.skip('この環境の git は所有者の違いで拒まない')
+    const block = orphanBlock(doctor(repo, env).out)
     const lines = block.split('\n').filter(l => l.trim().startsWith('git rm -r --'))
     assert.deepEqual(lines.map(l => l.trim()).sort(), [
       "git rm -r -- ':(literal).agents/hooks/old-session.sh'",
