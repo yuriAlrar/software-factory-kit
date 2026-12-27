@@ -40,6 +40,19 @@ function writeFile(root, rel, content) {
   fs.writeFileSync(path.join(root, rel), content)
 }
 
+/**
+ * safe.directory で git に拒まれる環境（所有者が違うとみなさせる）。システム・グローバルの設定
+ * （CI の /etc/gitconfig の safe.directory など）に左右されないよう、両方を外す。
+ * この環境で git が実際に拒まなければ null（その環境では確かめられないので飛ばす）。
+ */
+function refusedGitEnv(repo) {
+  const globalConfig = path.join(makeTempDir('sfk-shim5-gitcfg-'), 'gitconfig')
+  fs.writeFileSync(globalConfig, '')
+  const extra = { GIT_TEST_ASSUME_DIFFERENT_OWNER: '1', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: globalConfig }
+  const probe = spawnSync('git', ['-C', repo, 'rev-parse', '--git-dir'], { env: cleanEnv(extra), encoding: 'utf8', timeout: 30000 })
+  return probe.status === 0 ? null : extra
+}
+
 /** シムを一部置いた導入先（Wiki は見ない設定） */
 function makeProject({ gitRepo = true } = {}) {
   const root = makeTempDir('sfk-shim5-')
@@ -157,9 +170,11 @@ describe('#5 R1 doctor: シムの git 追跡', () => {
     assert.match(out, /^ {2}\[WARN\] PJ にコミットすべきシムが git で追跡されているかを確かめられませんでした/m)
   })
 
-  it('#5 R1: safe.directory で git に拒まれるときは、黙らずに「確かめられませんでした」の WARN を出す', () => {
+  it('#5 R1: safe.directory で git に拒まれるときは、黙らずに「確かめられませんでした」の WARN を出す', (t) => {
     const root = makeProject()
-    const out = doctor(root, { GIT_TEST_ASSUME_DIFFERENT_OWNER: '1' }).out
+    const env = refusedGitEnv(root)
+    if (!env) return t.skip('この環境の git は所有者の違いで拒まない')
+    const out = doctor(root, env).out
     assert.doesNotMatch(out, OK_RE)
     assert.match(out, UNVERIFIED_RE)
   })

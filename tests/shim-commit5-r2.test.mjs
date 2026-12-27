@@ -33,6 +33,19 @@ function git(repo, args) {
   return execFileSync('git', args, { cwd: repo, env: cleanEnv(), encoding: 'utf8', stdio: 'pipe' })
 }
 
+/**
+ * safe.directory で git に拒まれる環境（所有者が違うとみなさせる）。システム・グローバルの設定
+ * （CI の /etc/gitconfig の safe.directory など）に左右されないよう、両方を外す。
+ * この環境で git が実際に拒まなければ null（その環境では確かめられないので飛ばす）。
+ */
+function refusedGitEnv(repo) {
+  const globalConfig = path.join(makeTempDir('sfk-init5-gitcfg-'), 'gitconfig')
+  fs.writeFileSync(globalConfig, '')
+  const extra = { GIT_TEST_ASSUME_DIFFERENT_OWNER: '1', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: globalConfig }
+  const probe = spawnSync('git', ['-C', repo, 'rev-parse', '--git-dir'], { env: cleanEnv(extra), encoding: 'utf8', timeout: 30000 })
+  return probe.status === 0 ? null : extra
+}
+
 function makeRepo() {
   const repo = makeTempDir('sfk-init5-')
   git(repo, ['init', '-q', '-b', 'main'])
@@ -121,9 +134,11 @@ describe('#5 R2 init: コミットすべきファイルの一覧と案内', () =
     assert.equal(guide(out), null)
   })
 
-  it('#5 R2: safe.directory で git に拒まれるときは「確かめられませんでした」を出し、「git のリポジトリにしたうえで」とは案内しない', () => {
+  it('#5 R2: safe.directory で git に拒まれるときは「確かめられませんでした」を出し、「git のリポジトリにしたうえで」とは案内しない', (t) => {
     const repo = makeRepo()
-    const out = init(repo, { GIT_TEST_ASSUME_DIFFERENT_OWNER: '1' })
+    const env = refusedGitEnv(repo)
+    if (!env) return t.skip('この環境の git は所有者の違いで拒まない')
+    const out = init(repo, env)
     assert.match(out, /\[sfk init\] PJ にコミットすべきファイルが git で追跡されているかを確かめられませんでした/)
     assert.doesNotMatch(out, /git のリポジトリにしたうえで/)
     assert.equal(guide(out), null)
