@@ -58,6 +58,8 @@
 | `preCommitTest` | `string` | `""` | `.githooks/pre-commit` で実行するテストコマンド。空文字ならスキップ |
 | `testWatchPaths` | `string[]` | `[]` | `preCommitTest` を発火させる対象パス。空配列なら全変更を対象 |
 
+- **python プリセット**: `test`・`testChanged`・`preCommitTest` は `bash .sfk/kit/scripts/python-preset.sh pytest …` です。pytest を import できる Python を `.venv/bin/python` → （git worktree のとき）メインのチェックアウトの `.venv/bin/python` → `python3` → `python` の順に探し、どれも使えなければ仮想環境の作り方を示して 0 以外で止まります。`lint` は `bash .sfk/kit/scripts/python-preset.sh ruff-changed` で、HEAD から変えた `*.py` と追跡していない新しい `*.py` だけに `ruff check` をかけます（対象が無ければ成功）。`.sfk/config.json` を作ったとき、`pyright` が PATH に無ければ `typecheck` を空にします。`testWatchPaths` の候補は `src`・`test`・`tests`・`pyproject.toml` と `*.py` です（git の pathspec では `*` が `/` もまたぐため、`*.py` はどの深さの `.py` にも当たり、flat レイアウトのパッケージだけを直したときもテストが流れます。パターンは実在の判定に数えません）。
+
 ## `worktree`
 
 | キー | 型 | 既定値 | 説明 |

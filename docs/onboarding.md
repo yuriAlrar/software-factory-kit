@@ -20,6 +20,7 @@ curl -fsSL https://raw.githubusercontent.com/yuriAlrar/software-factory-kit/main
 1. **`.sfk/config.json` をプロジェクトに合わせて調整**
    - `git.branchFrom` / `git.defaultBaseBranch`（例: `staging`, `main`, `dev-x370` 等）
    - `commands`（`test`, `testChanged`, `lint`, `typecheck`, `preCommitTest`, `testWatchPaths`）
+     - `.sfk/config.json` を作ったときだけ、init は `testWatchPaths` の候補を導入先に実在するパスに絞ります（`*`・`?`・`[` を含むもの・`:` で始まるものは確かめずに残します）。実在するパスが 1 つも無ければ空（＝どの変更でも `preCommitTest` を流す）にします。
    - 保守する仕様書がある PJ のみ `policy.maintainedSpecs`・`policy.cochangeRules`
    - PJ 固有の追加チェック（例: `surface.mjs` 等）があれば `policy.customCommitChecks` / `customPrChecks`
 2. **`orca.yaml` の `worktree.sharedDirectories` を PJ に合わせる（Orca を使う PJ のみ）**

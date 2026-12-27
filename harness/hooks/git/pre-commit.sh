@@ -63,6 +63,13 @@ fi
 
 {
   echo "[テスト] コミット前テスト（${test_cmd}）が失敗したため、コミットを止めました。原因を直してからコミットし直す（テストの期待値を実装に合わせて書き換えないこと）。"
-  printf '%s\n' "$log" | grep -E 'FAIL|ERROR|AssertionError|Expected|Received|Test Files|Tests |timed out|not ok' | head -60
+  picked=$(printf '%s\n' "$log" | grep -E 'FAIL|ERROR|AssertionError|Expected|Received|Test Files|Tests |timed out|not ok' | head -60)
+  if [ -n "$picked" ]; then
+    printf '%s\n' "$picked"
+  else
+    # 絞り込みに当たる行が無い（コマンドが見つからない・環境の不備など）ときは、ログの末尾をそのまま出す
+    echo "（失敗の行を絞り込めなかったため、ログの末尾 30 行を出します）"
+    printf '%s\n' "$log" | tail -30
+  fi
 } >&2
 exit 1
