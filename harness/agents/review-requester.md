@@ -29,6 +29,7 @@ worktree で並列に進めた作業では、依頼文に作業ツリーのパ�
 2. **宛先を決める**
    - `git fetch --prune origin` のあと、`.sfk/sfk pr-base --why` を流す。1 行目が宛先、2 行目が理由。
    - 終了コード 3 で終わったとき（下に積んである issue ブランチに未 push のコミットがある）は、PR を出さずにそのメッセージを報告して終える。下のブランチは自分で push しない。
+   - 標準エラーに「注意:」（起点にあって宛先に無いコミットがこの PR に混ざる）が出たときは止めずに続け、混ざるコミットを PR の本文と報告に書く。
    - 依頼文で宛先が指定されていればそれに従う（スクリプトと違うときは報告に両方を書く）。
    - 宛先がリポジトリのデフォルトブランチかを確かめる。デフォルトブランチは `git symbolic-ref --short refs/remotes/origin/HEAD`（`origin/` を除いた名前）で読み、読めなければ `gh repo view --json defaultBranchRef -q .defaultBranchRef.name` で読む。`.sfk/config.json` の `git.defaultBaseBranch` は PR の既定の宛先で、デフォルトブランチとは限らない（`staging` のこともある）ので代わりにしない。
 3. **材料を集める**（読む量は少なく）
