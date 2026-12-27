@@ -13,6 +13,7 @@
 
 - 作業は GitHub issue で切ります（無ければユーザーと決めて `.github/ISSUE_TEMPLATE/feature.yml` の形で立てる）。
 - `.sfk/config.json` の `git.branchFrom`（既定 `origin/main`）から `feature/issue<N>` を切って作業します。
+- ブランチを切る前に、`run_command` で触るファイルについて `git diff --stat <branchFrom> <defaultBaseBranch> -- <パス>` を見ます。差があれば差の行数を添えてユーザーに起点を確かめます（差が 0 行なら確かめずに進む。起点を宛先にしたときの扱いは `.claude/CLAUDE.md` の手順 1）。
 - `main`・`staging` 等のリリースブランチには直接コミットしません。設定や資料の小さな直しで issue が要らないときだけ、コミットメッセージに `No-Issue: <理由>` を書きます。
 - 機能の仕様は **作業の issue 本文** に書きます。保守する仕様書（`.sfk/config.json` の `policy.maintainedSpecs`）に触れるときだけ対応する仕様書も直し、PR 本文に `## 仕様の変更点`（`.sfk/sfk spec-changes` の出力）を貼ります。
 - コミットはひとまとまりの作業と最終確認が終わった時点で行います（`--no-verify` 等で `.githooks/` を飛ばさない）。
