@@ -44,6 +44,7 @@
 | `defaultBaseBranch` | `string` | `"main"` | PR の既定宛先ブランチ（例: `"staging"`, `"dev-x370"`） |
 | `releaseBranches` | `string[]` | `["main", "staging"]` | リリース用ブランチ一覧（これら相互の PR はポリシーチェックをスキップ） |
 | `issueBranch` | `string` | `"^feature/issue(\\d+)$"` | issue ブランチ名の正規表現（第 1 キャプチャが issue 番号） |
+| `prReviewers` | `string[]` | `[]` | `review-requester` が PR を出したあとに reviewers に足す GitHub のログイン名。空配列ならリポジトリのオーナー（組織のときは足さない）。PR を作った本人は飛ばす |
 | `trailers.noIssue` | `string` | `"No-Issue"` | issue 不要コミット用のトレーラー名 |
 | `trailers.specUnchanged` | `string` | `"Spec-Unchanged"` | 保守仕様書の変更不要を示すトレーラー名 |
 

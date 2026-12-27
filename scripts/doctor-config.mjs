@@ -50,6 +50,7 @@ export const CONFIG_SCHEMA = Object.freeze({
   'git.defaultBaseBranch': 'string',
   'git.releaseBranches': 'string[]',
   'git.issueBranch': 'string',
+  'git.prReviewers': 'string[]',
   'git.trailers': 'object',
   'git.trailers.noIssue': 'string',
   'git.trailers.specUnchanged': 'string',
