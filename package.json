@@ -5,7 +5,8 @@
   "type": "module",
   "private": true,
   "scripts": {
-    "test": "node tests/run-all.mjs"
+    "test": "node tests/run-all.mjs",
+    "test:ci-like": "node scripts/test-ci-like.mjs"
   },
   "engines": {
     "node": ">=20.0.0"
