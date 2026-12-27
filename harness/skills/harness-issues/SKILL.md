@@ -83,7 +83,9 @@ gh issue list --repo "$FEEDBACK_REPO" --state all --search "<言葉> in:title,bo
 | 閉じた似た issue（対応しないと決めたもの。not planned） | その issue にコメントで発生の記録を足すだけ（開き直さない） |
 | 似た issue が無い | 新しい issue を立てる（下の形） |
 
-発生の記録のコメント（`gh issue comment --repo "$FEEDBACK_REPO" <番号> --body-file "$TMPDIR/harness-comment.md"`）:
+本文のファイルは、`mktemp -d "$TMPDIR/harness-issues.XXXXXX"` で作った自分だけのフォルダ（以下 `<一時フォルダ>`）に置く。`$TMPDIR` の直下に決まった名前で置かない（並列に動く担当と上書きし合うため）。`<一時フォルダ>` は、作ったときに出たパスを控えて、次のコマンドからそのまま書く（コマンドをまたぐとシェルの変数が残らない環境があるため）。
+
+発生の記録のコメント（`gh issue comment --repo "$FEEDBACK_REPO" <番号> --body-file "<一時フォルダ>/harness-comment.md"`）:
 
 ```markdown
 発生: YYYY-MM-DD（導入先PJ）
@@ -92,7 +94,7 @@ gh issue list --repo "$FEEDBACK_REPO" --state all --search "<言葉> in:title,bo
 - 影響: <手戻りの大きさ・ユーザーの手間>
 ```
 
-新しい issue（`gh issue create --repo "$FEEDBACK_REPO" --title "ハーネス: <直すことを 1 行で>" --body-file "$TMPDIR/harness-issue.md"`。ラベル `harness` / `bug` が存在すれば付与）。見出しは sfk の雛形 `.github/ISSUE_TEMPLATE/harness.yml`（ハーネスの改善・不具合）とそろえる:
+新しい issue（`gh issue create --repo "$FEEDBACK_REPO" --title "ハーネス: <直すことを 1 行で>" --body-file "<一時フォルダ>/harness-issue.md"`。ラベル `harness` / `bug` が存在すれば付与）。見出しは sfk の雛形 `.github/ISSUE_TEMPLATE/harness.yml`（ハーネスの改善・不具合）とそろえる:
 
 ```markdown
 ## 目的
@@ -124,6 +126,7 @@ gh issue list --repo "$FEEDBACK_REPO" --state all --search "<言葉> in:title,bo
 sfk に投稿する前に、題と本文のファイルを次で検査する。何か出たら、その語を書き換えてから投稿する（何も出なければ投稿してよい）。
 
 ```bash
+WORK_DIR="<一時フォルダ>"   # 4 で作ったフォルダのパスをそのまま書く
 CURRENT_REPO=$(gh repo view --json nameWithOwner --jq .nameWithOwner 2>/dev/null)
 if [ "$CURRENT_REPO" != "$FEEDBACK_REPO" ]; then
   for word in "$(jq -r '.project.name // empty' .sfk/config.json 2>/dev/null)" \
@@ -131,9 +134,9 @@ if [ "$CURRENT_REPO" != "$FEEDBACK_REPO" ]; then
               "${CURRENT_REPO#*/}" \
               "$([ "${CURRENT_REPO%%/*}" != "${FEEDBACK_REPO%%/*}" ] && echo "${CURRENT_REPO%%/*}")" \
               "$(git remote get-url origin 2>/dev/null)"; do
-    [ -n "$word" ] && grep -n -i -F -- "$word" "$TMPDIR/harness-issue.md" "$TMPDIR/harness-comment.md" 2>/dev/null
+    [ -n "$word" ] && grep -n -i -F -- "$word" "$WORK_DIR/harness-issue.md" "$WORK_DIR/harness-comment.md" 2>/dev/null
   done
-  grep -n -E '#[0-9]+' "$TMPDIR/harness-issue.md" "$TMPDIR/harness-comment.md" 2>/dev/null
+  grep -n -E '#[0-9]+' "$WORK_DIR/harness-issue.md" "$WORK_DIR/harness-comment.md" 2>/dev/null
 fi
 ```
 

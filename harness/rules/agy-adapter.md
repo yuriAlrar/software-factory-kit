@@ -13,6 +13,7 @@
 
 - 作業は GitHub issue で切ります（無ければユーザーと決めて `.github/ISSUE_TEMPLATE/feature.yml` の形で立てる）。
 - `.sfk/config.json` の `git.branchFrom`（既定 `origin/main`）から `feature/issue<N>` を切って作業します。
+- ブランチを切る前に、`run_command` で触るファイルについて `git diff --stat <branchFrom> <defaultBaseBranch> -- <パス>` を見ます。差があれば差の行数を添えてユーザーに起点を確かめます（差が 0 行なら確かめずに進む。起点を宛先にしたときの扱いは `.claude/CLAUDE.md` の手順 1）。
 - `main`・`staging` 等のリリースブランチには直接コミットしません。設定や資料の小さな直しで issue が要らないときだけ、コミットメッセージに `No-Issue: <理由>` を書きます。
 - 機能の仕様は **作業の issue 本文** に書きます。保守する仕様書（`.sfk/config.json` の `policy.maintainedSpecs`）に触れるときだけ対応する仕様書も直し、PR 本文に `## 仕様の変更点`（`.sfk/sfk spec-changes` の出力）を貼ります。
 - コミットはひとまとまりの作業と最終確認が終わった時点で行います（`--no-verify` 等で `.githooks/` を飛ばさない）。
@@ -52,6 +53,7 @@
 - オーケストレーション時は、メインは仕様・実装・テストを自分で書かず、受け渡し・判定・最終確認・振り返りを担います。
 - 手順 1 の最初と、フォローアップの作業を提案する前に、`run_command` で `gh pr list --state open --json number,title,headRefName,files` を実行して開いた PR を見ます。変更するファイルや目的が重なる PR があれば、仕様と提案にその PR 番号と関係（前提・衝突・重複）を書きます。
 - 手順 2 では、互いに独立した要件ごとに `implementer` を複数 `invoke_subagent` で並列に動かし（触るファイルを担当ごとに分ける）、同時に `unit-tester` にテスト計画を出させます（直列にするときは理由を 1 行伝える）。同時に動かす担当の数と、全件テストを流す担当を重ねない工夫は、`.claude/CLAUDE.md` の並列化の原則（2 本までが目安）に従います。
+- `implementer` の報告の「判断したところ」に「許可側に緩める判断」があれば、手順 1 に戻って緩めてよいかをユーザーに確かめます。
 - `unit-tester` へは、計画の段階では「issue 番号（と保守仕様書のパス）」だけを、テストを書く段階ではそれに加えて「`implementer` 報告の『要件と関数の対応表』」だけを渡します。実装の中身・説明・想定ケースは渡しません。計画を確かめ、ユーザーの承認を待つかを決めてからテストを書かせます。
 - `code-reviewer` からの差し戻しは、「実装担当への指摘」を `implementer` に、「テスト担当への指摘」を `unit-tester` に、それぞれ該当箇所だけを渡します。
 - 手順 7 では `review-requester` を `invoke_subagent` でバックグラウンド起動し、その間にメインがスキル `harness-issues`（`.claude/skills/harness-issues/SKILL.md`）で振り返り、改善点があれば `sfk` リポジトリの issue に積みます。
