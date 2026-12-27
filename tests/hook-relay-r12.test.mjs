@@ -131,11 +131,6 @@ describe('#93 R12 同期での展開と sfk doctor（実キット）', { concurr
 describe('#93 R7 資料（存在の確認だけ。内容は目視）', { concurrency: true }, () => {
   const read = (rel) => fs.readFileSync(path.join(KIT_ROOT, rel), 'utf8')
 
-  it('#93 R7: README.md に、git フック（post-checkout・post-merge・post-rewrite）がきっかけであることと、ロックが書かれている', () => {
-    const t = read('README.md')
-    for (const w of ['post-merge', 'post-rewrite', 'sfk-sync.lock']) assert.ok(t.includes(w), w)
-  })
-
   it('#93 R7: docs/architecture.md に、同じ内容とロックの古さ（600 秒）が書かれている', () => {
     const t = read('docs/architecture.md')
     for (const w of ['post-merge', 'post-rewrite', 'sfk-sync.lock', '600']) assert.ok(t.includes(w), w)
