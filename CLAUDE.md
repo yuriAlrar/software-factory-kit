@@ -28,7 +28,7 @@
 - `harness/skills/`: 共通スキル（`harness-issues`）
 - `harness/hooks/`: 統一ディスパッチャ（`dispatch.sh`）・共通ロジック（`lib/`）・アダプタ（`claude/`, `agy/`, `git/`）
 - `scripts/`: ポリシー判定（`policy/`）・設定読込（`config.mjs`）・テンプレート自動マージ（`upgrade-templates.mjs`）・PR ベース判定（`pr-base.mjs`）・Wiki 同期（`review-knowledge.mjs`）・依存ディレクトリ診断（`doctor-deps.mjs`）・設定の診断（`doctor-config.mjs`）
-- `sync/`: 2 段階同期（`sync.sh`）・配置（`deploy.sh`）・初期化（`init.sh`）・フックランナー本体（`run-hook.sh`）
+- `sync/`: 2 段階同期（`sync.sh`）・配置（`deploy.sh`）・初期化（`init.sh`）・フックランナー本体（`run-hook.sh`）・Git の入口の整備（`git-entry.sh`）・git 管理下かの判定（`git-tracked.sh`）
 - `templates/`: 導入先 PJ 向けテンプレートとプリセット（`nuxt` / `python` / `monorepo`）
 - `tools/`: 将来のソフトウェアファクトリー用ツール拡張領域
 - `.github/scripts/tag-version.sh`: sfk 本体の版付け（main への push で版のタグと Release を作る。導入先へは展開されない）

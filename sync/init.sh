@@ -6,6 +6,10 @@ set -eu
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd -P)
 KIT_ROOT=$(cd "$SCRIPT_DIR/.." && pwd -P)
 
+# git 管理下かの判定（sfk_git_tracked。#69 R2）
+# shellcheck source=sync/git-tracked.sh
+. "${SCRIPT_DIR}/git-tracked.sh"
+
 PRESET="default"
 REPO="yuriAlrar/software-factory-kit"
 REF="main"
@@ -88,17 +92,25 @@ if [ -f "${KIT_ROOT}/sync/git-entry.sh" ]; then
 fi
 
 # 5. 自動同期ファイル（.sfk/.manifest）のうち Git 追跡されたまま残っているものを検知して案内（#19）
-if [ -f "${TARGET_DIR}/.sfk/.manifest" ] && command -v git >/dev/null 2>&1 && git -C "$TARGET_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+#    リポジトリかどうかは sfk_git_tracked の 1（追跡なし・リポジトリでない）と 2（判定できない）に任せる（#69）
+if [ -f "${TARGET_DIR}/.sfk/.manifest" ] && command -v git >/dev/null 2>&1; then
   manifest_files=()
   while IFS= read -r rel; do
     [ -n "$rel" ] && manifest_files+=("$rel")
   done < "${TARGET_DIR}/.sfk/.manifest"
   if [ "${#manifest_files[@]}" -gt 0 ]; then
     tracked_files=()
+    tracked_out=""
+    tracked_rc=0
+    tracked_out=$(sfk_git_tracked "$TARGET_DIR" "${manifest_files[@]}") || tracked_rc=$?
     while IFS= read -r t; do
       [ -n "$t" ] && tracked_files+=("$t")
-    done < <(git -C "$TARGET_DIR" ls-files -- "${manifest_files[@]}" 2>/dev/null || true)
-    if [ "${#tracked_files[@]}" -gt 0 ]; then
+    done <<< "$tracked_out"
+    if [ "$tracked_rc" -eq 2 ]; then
+      # 判定できない（#69）: 黙って「残存なし」にはせず知らせる
+      echo "" >&2
+      echo "[sfk init] 警告: git が失敗したため、自動同期対象のファイルが Git 追跡されたまま残っているか確かめられませんでした。git status で原因を確かめてください。" >&2
+    elif [ "${#tracked_files[@]}" -gt 0 ]; then
       echo "" >&2
       echo "[sfk init] 警告: 自動同期対象のファイルが Git 追跡されたまま残っています（${#tracked_files[@]} 件）。" >&2
       echo "  .gitignore へ追記しても既存の追跡は解除されません。以下で追跡を解除してください（ローカルファイルは残ります）:" >&2

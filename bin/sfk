@@ -16,6 +16,9 @@ export SFK_KIT_DIR="$KIT_DIR"
 # 既定の保護パス一覧・設定読み取り・パス照合（書き込みガードと同じ実装を共有する）
 # shellcheck source=../harness/hooks/lib/common.sh
 . "${KIT_DIR}/harness/hooks/lib/common.sh"
+# git 管理下かの判定（sfk_git_tracked。#69 R2）
+# shellcheck source=../sync/git-tracked.sh
+. "${KIT_DIR}/sync/git-tracked.sh"
 
 # 既定の保護パスを正規化して 1 行 1 要素（各行末が改行）で出力する
 default_protected_norms() {
@@ -461,18 +464,26 @@ FINDINGS_EOF
     fi
 
     # 自動同期ファイル（.sfk/.manifest）の Git 追跡残存チェック（#19）
-    if [ -f "${PROJECT_ROOT}/.sfk/.manifest" ] && command -v git >/dev/null 2>&1 && git -C "$PROJECT_ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    #   リポジトリかどうかは sfk_git_tracked の 1（追跡なし・リポジトリでない）と 2（判定できない）に任せる（#69）
+    if [ -f "${PROJECT_ROOT}/.sfk/.manifest" ] && command -v git >/dev/null 2>&1; then
       manifest_files=()
       while IFS= read -r rel; do
         [ -n "$rel" ] && manifest_files+=("$rel")
       done < "${PROJECT_ROOT}/.sfk/.manifest"
       tracked_files=()
+      tracked_rc=0
       if [ "${#manifest_files[@]}" -gt 0 ]; then
+        tracked_out=""
+        tracked_out=$(sfk_git_tracked "$PROJECT_ROOT" "${manifest_files[@]}") || tracked_rc=$?
         while IFS= read -r t; do
           [ -n "$t" ] && tracked_files+=("$t")
-        done < <(git -C "$PROJECT_ROOT" ls-files -- "${manifest_files[@]}" 2>/dev/null || true)
+        done <<< "$tracked_out"
       fi
-      if [ "${#tracked_files[@]}" -gt 0 ]; then
+      if [ "$tracked_rc" -eq 2 ]; then
+        # 判定できない（#69）: OK にせず WARN にする
+        echo "  [WARN] git が失敗したため、自動同期ファイルの Git 追跡残存を確かめられませんでした（git status で原因を確かめてください）"
+        warn=$((warn + 1))
+      elif [ "${#tracked_files[@]}" -gt 0 ]; then
         echo "  [WARN] 自動同期ファイルが Git 追跡されたまま残っています（${#tracked_files[@]} 件）:"
         for t in "${tracked_files[@]}"; do
           echo "         - ${t}"
