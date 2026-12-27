@@ -61,3 +61,15 @@ export function prBase(work, ...args) {
   const r = spawnSync(process.execPath, [SCRIPT, ...args], { cwd: work, env: env(), encoding: 'utf8', timeout: 60000 })
   return { status: r.status, stdout: r.stdout, stderr: r.stderr }
 }
+
+/** pr-base を流し、標準出力と標準エラーを 1 つのファイルにまとめて読む（`2>&1` と同じ） */
+export function prBaseMerged(work, ...args) {
+  const out = path.join(work, '..', 'merged.txt')
+  const fd = fs.openSync(out, 'w')
+  try {
+    const r = spawnSync(process.execPath, [SCRIPT, ...args], { cwd: work, env: env(), stdio: ['ignore', fd, fd], timeout: 60000 })
+    return { status: r.status, output: fs.readFileSync(out, 'utf8') }
+  } finally {
+    fs.closeSync(fd)
+  }
+}

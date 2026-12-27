@@ -2,7 +2,7 @@
 // 期待値は issue #127 の本文（R2）から決めている。
 import assert from 'node:assert/strict'
 import { afterEach, describe, it } from 'node:test'
-import { branch, commit, git, prBase, setupRepo } from './helpers/pr-base127.mjs'
+import { branch, commit, git, prBase, prBaseMerged, setupRepo } from './helpers/pr-base127.mjs'
 
 let repo
 afterEach(() => repo?.cleanup())
@@ -43,5 +43,18 @@ describe('#127 R2 起点にあって宛先に無いコミットの注意', () =>
     assert.equal(r.status, 0, r.stderr)
     assert.equal(r.stdout.trim(), 'feature/issue1')
     assert.doesNotMatch(r.stderr, /注意/)
+  })
+
+  it('--why 2>&1 で読んでも 1 行目が宛先、2 行目が理由で、注意はそのあとに出る', () => {
+    repo = setupRepo({ aheadSubject: 'sfk を入れる' })
+    branch(repo.work, 'feature/issue1')
+    commit(repo.work, 'issue1 の作業')
+    const r = prBaseMerged(repo.work, '--why')
+    assert.equal(r.status, 0, r.output)
+    const lines = r.output.split('\n')
+    assert.equal(lines[0], 'stg')
+    assert.match(lines[1], /stg/)
+    assert.doesNotMatch(lines[1], /注意/)
+    assert.match(lines.slice(2).join('\n'), /注意[\s\S]*sfk を入れる/)
   })
 })

@@ -47,7 +47,7 @@ function git(args, cwd) {
   return { ok: result.status === 0, out: (result.stdout ?? '').trim() }
 }
 
-/** 起点（git.branchFrom）のコミット。解決できなければ null（そのときは起点での絞り込みをしない） */
+/** ref のコミットを返す。ref が空・解決できなければ null */
 function resolveRef(ref, cwd) {
   if (!ref) return null
   const result = git(['rev-parse', '-q', '--verify', `${ref}^{commit}`], cwd)
@@ -127,16 +127,17 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   }
   const { base, candidates } = chooseBase(collectBranches(root, defaultBase, issuePattern, branchFrom), defaultBase)
   console.log(base)
+  if (process.argv.includes('--why')) {
+    console.log(candidates.length === 0
+      ? `まだ ${defaultBase} に入っていない issue のブランチの上には積んでいないので、${defaultBase}。`
+      : `まだ ${defaultBase} に入っていない issue のブランチの上に積んである: ${candidates.join('、')}。いちばん近いものを宛先にした。`)
+  }
+  // 注意は最後に出す（--why 2>&1 で読んでも 1 行目が宛先、2 行目が理由のまま）
   const fromOnly = collectFromOnlyCommits(root, base, branchFrom)
   if (fromOnly.length > 0) {
     const LIMIT = 20
     const shown = fromOnly.slice(0, LIMIT).map(line => `  ${line}`).join('\n')
     const more = fromOnly.length > LIMIT ? `\n  ほか ${fromOnly.length - LIMIT} 件` : ''
     console.error(`注意: 起点（${branchFrom}）にあって宛先（${base}）に無いコミットが ${fromOnly.length} 件、この PR の差分に混ざる:\n${shown}${more}`)
-  }
-  if (process.argv.includes('--why')) {
-    console.log(candidates.length === 0
-      ? `まだ ${defaultBase} に入っていない issue のブランチの上には積んでいないので、${defaultBase}。`
-      : `まだ ${defaultBase} に入っていない issue のブランチの上に積んである: ${candidates.join('、')}。いちばん近いものを宛先にした。`)
   }
 }
