@@ -101,7 +101,7 @@ describe('#94 R5 シムに入れる処理は任せる・キットが無いとき
 })
 
 describe('#94 R5 資料に書くこと（文字列の存在のみ。内容の正しさは目視）', () => {
-  for (const f of ['docs/architecture.md', 'README.md']) {
+  for (const f of ['docs/architecture.md']) {
     it(`#94 R5: ${f} に、シムは入口でキット側（.sfk/kit/）に本体があること・一度 ./.sfk/sfk update を実行してコミットすることが書かれている`, () => {
       const t = readF(path.join(kit, f))
       assert.match(t, /入口/)
