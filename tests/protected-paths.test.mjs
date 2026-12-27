@@ -544,7 +544,8 @@ describe('#47 R4 doctor で移行を知らせる', () => {
       const repo = installedRepo()
       setPolicy(repo, { protectedPaths: value })
       const { out } = runSfk(repo, ['doctor'])
-      assert.ok(!out.includes('policy.protectedPaths'), out)
+      // この判定（重複・追加分だけ・[]）の行を出さない。型の違いは #4 R7 の別の判定が知らせる
+      assert.doesNotMatch(out, /policy\.protectedPaths (に既定の保護パスと重複|は追加分だけです)|policy\.protectedPaths: \[\] は以前と違い/, out)
     })
   }
 

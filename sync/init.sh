@@ -71,7 +71,7 @@ if command -v node >/dev/null 2>&1 && [ -f "${KIT_ROOT}/scripts/upgrade-template
   SFK_PROJECT_ROOT="$TARGET_DIR" SFK_KIT_DIR="$KIT_ROOT" node "${KIT_ROOT}/scripts/upgrade-templates.mjs" --apply
 else
   # Node が無い場合のフォールバック（最小シムのみ配置）
-  cp "${KIT_ROOT}/sync/sync.sh" "${TARGET_DIR}/.sfk/sync.sh"
+  cp "${TPL}/sfk/sync.sh" "${TARGET_DIR}/.sfk/sync.sh"
   cp "${TPL}/sfk/run-hook.sh" "${TARGET_DIR}/.sfk/run-hook.sh"
   cp "${TPL}/sfk/sfk" "${TARGET_DIR}/.sfk/sfk"
   chmod +x "${TARGET_DIR}/.sfk/sync.sh" "${TARGET_DIR}/.sfk/run-hook.sh" "${TARGET_DIR}/.sfk/sfk"

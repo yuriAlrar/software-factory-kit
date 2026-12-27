@@ -248,6 +248,41 @@ export function mentionsIssue(text, issue) {
   return new RegExp(`(^|[^0-9A-Za-z_&])#${issue}(?![0-9])`).test(text)
 }
 
+/**
+ * PR の本文が、GitHub のクローズキーワード（close / closes / closed / fix / fixes / fixed / resolve / resolves / resolved）付きで issue を指しているか。
+ * 大文字小文字は問わない。キーワードのあとの `:` も認める（`Closes: #N`）。
+ * 本文を Markdown として読まないので、HTML コメントや行内コードの中の `Closes #N` も書いた扱いになる。
+ * `owner/repo#N`（ほかのリポジトリの書き方）と、キーワードでない語（`Closing #N` など）は拾わない。
+ * @param {string} text
+ * @param {number} issue
+ */
+export function closesIssue(text, issue) {
+  return new RegExp(`(^|[^0-9A-Za-z_])(close[sd]?|fix(e[sd])?|resolve[sd]?):?[ \\t]+#${issue}(?![0-9])`, 'im').test(text)
+}
+
+/**
+ * PR の本文が、issue を閉じずに参照するだけだと明示しているか（`Refs #N`。大文字小文字は問わない。`Refs:` も可）。
+ * @param {string} text
+ * @param {number} issue
+ */
+export function refsIssue(text, issue) {
+  return new RegExp(`(^|[^0-9A-Za-z_])refs:?[ \\t]+#${issue}(?![0-9])`, 'im').test(text)
+}
+
+/**
+ * デフォルトブランチ宛ての作業 PR に、issue を閉じる書き方があるかの判定（警告だけ）。
+ * - デフォルトブランチが分からない（空・null）→ 知らせない（フェイルオープン）
+ * - 宛先がデフォルトブランチでない → 知らせない（閉じるのはリリース PR 側）
+ * - 本文に `Closes #N` 等、または `Refs #N`（閉じない明示）がある → 知らせない
+ * @param {{ body: string, issue: number | null, baseRef?: string | null, defaultBranch?: string | null }} pr
+ * @returns {string | null} 警告の文、無ければ null
+ */
+export function judgeClosingKeyword({ body, issue, baseRef, defaultBranch }) {
+  if (issue === null || !defaultBranch || !baseRef || baseRef !== defaultBranch) return null
+  if (closesIssue(body ?? '', issue) || refsIssue(body ?? '', issue)) return null
+  return `デフォルトブランチ（${defaultBranch}）宛ての PR の本文に「Closes #${issue}」がありません。このままマージしても issue #${issue} は閉じません。本文に「Closes #${issue}」の行を足す（issue を複数の PR に分けていて閉じたくないときは「Refs #${issue}」と書く）。`
+}
+
 /** PR の本文に版の行が無いときの警告の文言（pre-pr.sh の SFK_VERSION_LINE_WARNING と同じ） */
 export const VERSION_LINE_WARNING = 'PR の本文に sfk の版の行がありません。本文に「sfk: <.sfk/sfk version の出力>」の行を書く。'
 

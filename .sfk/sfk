@@ -8,11 +8,18 @@ PROJECT_ROOT=$(cd "$SCRIPT_DIR/.." && pwd -P)
 export SFK_PROJECT_ROOT="$PROJECT_ROOT"
 
 KIT_BIN="${SCRIPT_DIR}/kit/bin/sfk"
-if [ ! -x "$KIT_BIN" ] && [ -f "${SCRIPT_DIR}/sync.sh" ]; then
+
+# 使えるキットの CLI か: 実行権限がある・通常ファイル・読める・空でない・bash -n が通る
+kit_bin_usable() {
+  [ -f "$KIT_BIN" ] && [ -x "$KIT_BIN" ] && [ -r "$KIT_BIN" ] && [ -s "$KIT_BIN" ] || return 1
+  bash -n "$KIT_BIN" >/dev/null 2>&1
+}
+
+if ! kit_bin_usable && [ -f "${SCRIPT_DIR}/sync.sh" ]; then
   bash "${SCRIPT_DIR}/sync.sh" --force --quiet || true
 fi
 
-if [ ! -x "$KIT_BIN" ]; then
+if ! kit_bin_usable; then
   if [ "${1:-}" = "update" ] || [ "${1:-}" = "fetch" ]; then
     shift
     exec bash "${SCRIPT_DIR}/sync.sh" --force "$@"

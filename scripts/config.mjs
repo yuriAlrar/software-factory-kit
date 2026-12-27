@@ -86,6 +86,34 @@ export function deepMerge(base, override) {
 }
 
 /**
+ * Git の remote の URL から {host, owner, repo} を取り出す。owner/repo が読めなければ null。
+ * - `git@host:owner/repo.git`（scp 形式）・`ssh://git@host:22/owner/repo.git`・`https://host/owner/repo` に対応する
+ * - ホストを決められない形（ローカルのパスなど）は host を null にする
+ * @param {string | null | undefined} remoteUrl
+ * @returns {{ host: string | null, owner: string, repo: string } | null}
+ */
+export function parseRemoteUrl(remoteUrl) {
+  if (!remoteUrl) return null
+  const cleaned = String(remoteUrl).trim().replace(/\.git$/, '')
+  const match = /[:/]([^/:]+)\/([^/:]+)$/.exec(cleaned)
+  if (!match) return null
+  let host = null
+  if (/^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(cleaned)) {
+    try {
+      host = new URL(cleaned).hostname || null
+    }
+    catch {
+      host = null
+    }
+  }
+  else {
+    const scp = /^(?:[^@/:]+@)?([^/:]+):/.exec(cleaned)
+    if (scp) host = scp[1]
+  }
+  return { host: host ? host.toLowerCase() : null, owner: match[1], repo: match[2] }
+}
+
+/**
  * 対象プロジェクトのルートディレクトリを解決する。
  * 優先順位: 明示引数 > SFK_PROJECT_ROOT > git rev-parse --show-toplevel（cwd基準） > process.cwd()
  * @param {string} [explicitRoot]

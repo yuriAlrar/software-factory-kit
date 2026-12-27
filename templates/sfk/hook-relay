@@ -2,41 +2,244 @@
 # sfk-hook-relay: sfk が共通フック置き場（<git-common-dir>/hooks）に置く Git フックの中継です。
 # 同期（sync.sh / deploy.sh / sfk update）が自動で置き直します。編集しないでください。
 # 動作: git が呼んだ worktree の .sfk/.githooks/<フック名> を実行する。無ければ同期してから試す。
+#   さらに post-checkout（ブランチ切り替え）・post-merge・post-rewrite（rebase）の後に、
+#   裏で同期（フックからの同期）を走らせる。ロック・途中の操作の待ち・古いロックの扱いはこのファイルの中にある。
 set -u
 
 HOOK_NAME=$(basename "$0")
+
+# ---- ロック（<git-common-dir>/sfk-sync.lock。中身は pid=<数> と started=<UNIX 秒> の 2 行）----
+LOCK_STALE_SECONDS=600
+
+env_seconds() {
+  # $1=環境変数名 $2=既定。未設定・空・整数でない・負・11 桁以上（算術のあふれ防止）のときは既定
+  local v
+  eval "v=\"\${$1:-}\""
+  case "$v" in
+    ''|*[!0-9]*|???????????*) printf '%s' "$2" ;;
+    *) printf '%s' "$((10#$v))" ;;
+  esac
+}
+
+file_mtime() {
+  stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null || true
+}
+
+# ロックが古いか（0=古い）。$2 は呼び出し側が 1 回だけ読んだロックの中身（これで判定する）。
+# 読めない・形が違うときはファイルの更新時刻で見る。pid・started は 11 桁以上なら不正（算術のあふれ防止）
+lock_is_stale() {
+  local lock="$1" content="$2" l1 l2 pid started now mt prc kerr
+  now=$(date +%s)
+  l1=$(printf '%s\n' "$content" | sed -n '1p')
+  l2=$(printf '%s\n' "$content" | sed -n '2p')
+  case "$l1" in pid=[0-9]*) pid="${l1#pid=}" ;; *) pid="" ;; esac
+  case "$l2" in started=[0-9]*) started="${l2#started=}" ;; *) started="" ;; esac
+  case "$pid" in *[!0-9]*|???????????*) pid="" ;; esac
+  case "$started" in *[!0-9]*|???????????*) started="" ;; esac
+  if [ -z "$pid" ] || [ -z "$started" ]; then
+    mt=$(file_mtime "$lock")
+    case "$mt" in ''|*[!0-9]*) return 1 ;; esac
+    [ $((now - 10#$mt)) -ge "$LOCK_STALE_SECONDS" ]
+    return
+  fi
+  # 権限が無くて kill できないだけのプロセスは生きているとみなす（ps で確かめる）
+  # 死んだとみなすのは「そのプロセスは無い」と確かめられたときだけ。権限エラー（EPERM）や ps が動かない（126・127 など）は生きているとみなし、600 秒の判定に任せる
+  kerr=$(LC_ALL=C kill -0 "$pid" 2>&1) || {
+    case "$kerr" in
+      *"No such process"*) return 0 ;;
+      *ermitted*|*denied*) ;;
+      *)
+        ps -p "$pid" >/dev/null 2>&1
+        prc=$?
+        [ "$prc" -eq 1 ] && return 0
+        ;;
+    esac
+  }
+  [ $((now - 10#$started)) -ge "$LOCK_STALE_SECONDS" ]
+}
+
+# ロックを 1 回取りに行く。戻り値: 0=取れた / 1=使用中 / 2=作れない（書き込めない場所など）
+# 古ければ退避してから消して取り直す。ファイルは作ってから ln で置く（途中の中身を見せない）
+lock_try() {
+  local lock="$1" try snap moved
+  LOCK_TMP="${lock}.tmp.$$"
+  { printf 'pid=%s\nstarted=%s\n' "$$" "$(date +%s)" > "$LOCK_TMP"; } 2>/dev/null || { rm -f "$LOCK_TMP" 2>/dev/null; return 2; }
+  for try in 1 2 3; do
+    if ln "$LOCK_TMP" "$lock" 2>/dev/null; then
+      rm -f "$LOCK_TMP" 2>/dev/null
+      return 0
+    fi
+    if [ ! -e "$lock" ]; then
+      # ロックが無いのに置けない: 作れない場所
+      rm -f "$LOCK_TMP" 2>/dev/null
+      return 2
+    fi
+    # 中身を 1 回だけ読み、その中身で古さを判定し、退避した中身と比べる
+    snap=$(cat "$lock" 2>/dev/null || true)
+    # 読む前に持ち主が消した（中身が空でファイルも無い）: 取り直す（試行は 3 回まで）
+    if [ -z "$snap" ] && [ ! -e "$lock" ]; then continue; fi
+    lock_is_stale "$lock" "$snap" || break
+    moved="${lock}.stale.$$"
+    LOCK_STALE_TMP="$moved"
+    mv "$lock" "$moved" 2>/dev/null || continue
+    if [ "$(cat "$moved" 2>/dev/null || true)" = "$snap" ]; then
+      rm -f "$moved" 2>/dev/null
+      continue
+    fi
+    # 判定のあいだに他の同期が取り直していた: 戻せれば戻し、戻せなければ（第三の同期が置いた）ロックには触れず退避物だけ消して諦める
+    ln "$moved" "$lock" 2>/dev/null || true
+    rm -f "$moved" 2>/dev/null
+    break
+  done
+  rm -f "$LOCK_TMP" 2>/dev/null
+  return 1
+}
+
+# 途中で止められたときに残る自分の一時ファイルを消す
+lock_cleanup_tmp() {
+  rm -f "${LOCK_TMP:-}" "${LOCK_STALE_TMP:-}" 2>/dev/null || true
+}
+
+# 中身の pid= が自分のときだけ消す
+lock_release() {
+  local lock="$1"
+  [ -n "$lock" ] || return 0
+  if [ "$(sed -n '1p' "$lock" 2>/dev/null)" = "pid=$$" ]; then
+    rm -f "$lock" 2>/dev/null || true
+  fi
+  return 0
+}
+
+# 同期の入口を呼ぶ（$1=created のとき SFK_WORKTREE_CREATED=1）。失敗しても 0
+run_sync() {
+  [ -f "${ROOT}/.sfk/sync.sh" ] || return 0
+  (
+    unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR SFK_WORKTREE_CREATED
+    cd "$ROOT" || exit 0
+    export SFK_PROJECT_ROOT="$ROOT"
+    if [ "${1:-}" = "created" ]; then
+      SFK_WORKTREE_CREATED=1 bash "${ROOT}/.sfk/sync.sh" --quiet </dev/null >/dev/null 2>&1
+    else
+      bash "${ROOT}/.sfk/sync.sh" --quiet </dev/null >/dev/null 2>&1
+    fi
+  ) || true
+}
+
+# 途中の操作（rebase・merge・cherry-pick・revert・bisect）の状態か（git は 1 回だけ起動する）
+op_in_progress() {
+  local out p
+  out=$(cd "$ROOT" 2>/dev/null && env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_PREFIX -u GIT_COMMON_DIR \
+    git rev-parse --git-path rebase-merge --git-path rebase-apply --git-path MERGE_HEAD \
+    --git-path CHERRY_PICK_HEAD --git-path REVERT_HEAD --git-path BISECT_LOG 2>/dev/null) || return 1
+  while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    case "$p" in /*) ;; *) p="${ROOT}/${p}" ;; esac
+    [ -e "$p" ] && return 0
+  done <<< "$out"
+  return 1
+}
+
+# ---- 裏で走る本体（フックからの同期）。SFK_RELAY_BG=1 で自分自身を起こしたときだけ入る ----
+if [ "${SFK_RELAY_BG:-}" = "1" ]; then
+  ROOT="${SFK_RELAY_ROOT:-}"
+  LOCK_FILE="${SFK_RELAY_LOCK:-}"
+  unset SFK_RELAY_BG SFK_RELAY_ROOT SFK_RELAY_LOCK
+  { [ -n "$ROOT" ] && [ -d "$ROOT" ] && [ -n "$LOCK_FILE" ]; } || exit 0
+  [ -f "${ROOT}/.sfk/sync.sh" ] || exit 0
+  trap '' HUP
+  trap 'lock_cleanup_tmp; lock_release "$LOCK_FILE"' EXIT
+  trap 'exit 0' TERM INT
+  lock_try "$LOCK_FILE" || exit 0
+  wait_max=$(env_seconds SFK_HOOK_SYNC_WAIT_SECONDS 60)
+  # 待ちは眠った回数で数える（秒の境目で短くならない。0 は待たない）
+  waited=0
+  while op_in_progress; do
+    [ "$waited" -lt "$wait_max" ] || exit 0
+    sleep 1
+    waited=$((waited + 1))
+  done
+  [ -f "${ROOT}/.sfk/sync.sh" ] || exit 0
+  run_sync normal
+  exit 0
+fi
+
 ROOT=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
 { [ -n "$ROOT" ] && [ -d "$ROOT" ]; } || exit 0
 
 TARGET="${ROOT}/.sfk/.githooks/${HOOK_NAME}"
 
-run_sync() {
-  [ -f "${ROOT}/.sfk/sync.sh" ] || return 0
-  (
-    unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX
-    cd "$ROOT" || exit 0
-    export SFK_PROJECT_ROOT="$ROOT"
-    if [ "$1" = "created" ]; then
-      SFK_WORKTREE_CREATED=1 bash "${ROOT}/.sfk/sync.sh" --quiet </dev/null >/dev/null 2>&1
-    else
-      bash "${ROOT}/.sfk/sync.sh" --quiet </dev/null >/dev/null 2>&1
-  fi
-  ) || true
+# 共通 git ディレクトリのロックの場所（取れなければ空）
+common_lock_path() {
+  local c
+  c=$(git rev-parse --git-common-dir 2>/dev/null) || return 0
+  [ -n "$c" ] || return 0
+  case "$c" in /*) ;; *) c="$(pwd -P)/${c}" ;; esac
+  c=$(cd "$c" 2>/dev/null && pwd -P) || return 0
+  printf '%s/sfk-sync.lock' "$c"
 }
 
 CREATED=0
-if [ "$HOOK_NAME" = "post-checkout" ] && printf '%s' "${1:-}" | grep -Eq '^0+$'; then
-  CREATED=1
+BG=0     # フックからの同期（裏）を始めるか
+POST=0   # 同期を待たせないフックか（実体が無くても待たせて同期しない）
+case "$HOOK_NAME" in
+  post-checkout)
+    POST=1
+    if printf '%s' "${1:-}" | grep -Eq '^0+$'; then
+      CREATED=1
+    elif [ "${3:-}" = "1" ]; then
+      BG=1
+    fi
+    ;;
+  post-merge) POST=1; BG=1 ;;
+  post-rewrite) POST=1; [ "${1:-}" = "rebase" ] && BG=1 ;;
+esac
+
+# 作成の合図: その worktree で必ず同期する（展開の完全さの確認と PJ の写す一覧の写しを含む）。
+# ロックが古くなければ空くまで待つ（最大 30 秒）。空かなければロック無しで同期する。
+if [ "$CREATED" -eq 1 ]; then
+  CLOCK=$(common_lock_path)
+  HELD=0
+  if [ -n "$CLOCK" ]; then
+    lw=$(env_seconds SFK_HOOK_LOCK_WAIT_SECONDS 30)
+    # 待ちは眠った回数で数える（0.2 秒刻み。sleep が小数を受けないときは 1 秒刻み）。刻みは最初に待つことになったときに決める
+    nap=""; ticks=$lw
+    waited=0
+    trap 'lock_cleanup_tmp; [ "$HELD" -eq 1 ] && lock_release "$CLOCK"' EXIT
+    trap 'exit 0' TERM INT HUP
+    while :; do
+      lock_try "$CLOCK"; rc=$?
+      if [ "$rc" -eq 0 ]; then HELD=1; break; fi
+      # 作れない場所なら待たずにロック無しで同期する
+      [ "$rc" -eq 2 ] && break
+      [ "$ticks" -gt 0 ] || break
+      if [ -z "$nap" ]; then
+        if sleep 0.2 2>/dev/null; then nap=0.2; ticks=$((lw * 5)); else nap=1; fi
+      fi
+      [ "$waited" -lt "$ticks" ] || break
+      sleep "$nap"
+      waited=$((waited + 1))
+    done
+  fi
+  run_sync created
+  [ "$HELD" -eq 1 ] && lock_release "$CLOCK"
+  HELD=0
+  trap - EXIT TERM INT HUP
 fi
 
-# 作成の合図: その worktree で必ず同期する（展開の完全さの確認と PJ の写す一覧の写しを含む）
-if [ "$CREATED" -eq 1 ]; then
-  run_sync created
+# フックからの同期: 別プロセスで裏に回し、標準入出力を受け継がない。同期の入口が無ければ何もしない
+if [ "$BG" -eq 1 ] && [ -f "${ROOT}/.sfk/sync.sh" ]; then
+  CLOCK=$(common_lock_path)
+  SELF_DIR=$(cd "$(dirname "$0")" 2>/dev/null && pwd -P) || SELF_DIR=""
+  if [ -n "$CLOCK" ] && [ -n "$SELF_DIR" ] && [ -f "${SELF_DIR}/${HOOK_NAME}" ]; then
+    ( trap '' HUP
+      SFK_RELAY_BG=1 SFK_RELAY_ROOT="$ROOT" SFK_RELAY_LOCK="$CLOCK" \
+        exec bash "${SELF_DIR}/${HOOK_NAME}" ) </dev/null >/dev/null 2>&1 &
+  fi
 fi
 
 if [ ! -x "$TARGET" ] || [ ! -f "$TARGET" ]; then
-  # 作成の合図以外は、無いときに同期してから試す
-  [ "$CREATED" -eq 1 ] || run_sync normal
+  # commit-msg・pre-commit は、無いときに同期してから試す。post-* は待たせて同期しない
+  [ "$CREATED" -eq 1 ] || [ "$POST" -eq 1 ] || run_sync normal
 fi
 
 if { [ ! -x "$TARGET" ] || [ ! -f "$TARGET" ]; } && [ "$CREATED" -eq 1 ]; then

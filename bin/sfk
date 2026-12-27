@@ -246,8 +246,27 @@ case "$cmd" in
     if [ "$kit_only" -eq 0 ]; then
       latest_upgrader="${PROJECT_ROOT}/.sfk/kit/scripts/upgrade-templates.mjs"
       if [ -f "$latest_upgrader" ] && ensure_node 2>/dev/null; then
+        apply_rc=0
+        changes_file=$(mktemp "${TMPDIR:-/tmp}/sfk-changes.XXXXXX" 2>/dev/null) || changes_file=""
+        [ -n "$changes_file" ] && trap 'rm -f "$changes_file"' EXIT
+        cf_args=()
+        [ -n "$changes_file" ] && cf_args=(--changes-file "$changes_file")
         SFK_PROJECT_ROOT="$PROJECT_ROOT" SFK_KIT_DIR="${PROJECT_ROOT}/.sfk/kit" \
-          node "$latest_upgrader" --apply
+          node "$latest_upgrader" --apply ${cf_args[@]+"${cf_args[@]}"} || apply_rc=$?
+        # シムを作った・書き換えたときは、コミットを案内する（最後の行）。変更の一覧は機械向けのファイルから読む
+        changed_shims=""
+        if [ -n "$changes_file" ] && [ -f "$changes_file" ]; then
+          for shim in .sfk/sync.sh .sfk/sfk .sfk/run-hook.sh; do
+            if grep -Fxq -- "$shim" "$changes_file" 2>/dev/null; then
+              changed_shims="${changed_shims:+${changed_shims}, }${shim}"
+            fi
+          done
+          rm -f "$changes_file"
+        fi
+        if [ -n "$changed_shims" ]; then
+          echo "[sfk] シムを更新しました（${changed_shims}）。この変更をコミットしてください。1 人がコミットすれば、ほかの開発者にも最新の同期処理が届きます。"
+        fi
+        [ "$apply_rc" -eq 0 ] || exit "$apply_rc"
       fi
     fi
     ;;
@@ -325,6 +344,34 @@ case "$cmd" in
         warn=$((warn + 1))
       fi
     }
+    # 診断スクリプトの出力（1 行 1 件の <LEVEL>\t<メッセージ>）を表示し、カウンタを更新する
+    # INFO は確かめられなかった項目の知らせで、どのカウンタにも数えない
+    print_findings() {
+      local level msg
+      while IFS="$(printf '\t')" read -r level msg; do
+        [ -z "$level" ] && continue
+        case "$level" in
+          OK)
+            echo "  [OK]   ${msg}"
+            ok=$((ok + 1))
+            ;;
+          WARN)
+            echo "  [WARN] ${msg}"
+            warn=$((warn + 1))
+            ;;
+          NG)
+            echo "  [NG]   ${msg}"
+            warn=$((warn + 1))
+            ng=$((ng + 1))
+            ;;
+          INFO)
+            echo "  [INFO] ${msg}"
+            ;;
+        esac
+      done <<FINDINGS_EOF
+${1}
+FINDINGS_EOF
+    }
     check_bin git "必須"
     check_bin node "ポリシー判定・Wiki・PRベース判定に必要"
     check_bin jq "フック JSON 入出力に必要"
@@ -339,6 +386,8 @@ case "$cmd" in
     check_file ".sfk/.githooks/commit-msg" "自動同期 Git commit-msg フック"
     check_file ".sfk/.githooks/pre-commit" "自動同期 Git pre-commit フック"
     check_file ".sfk/.githooks/post-checkout" "自動同期 Git Worktree 展開フック"
+    check_file ".sfk/.githooks/post-merge" "自動同期 Git post-merge フック"
+    check_file ".sfk/.githooks/post-rewrite" "自動同期 Git post-rewrite フック"
     check_file ".claude/settings.json" "Claude Code フック"
     check_file ".claude/CLAUDE.md" "共通プロセス正本（./.sfk/sfk update で生成）"
     check_file ".agents/hooks.json" "Antigravity フック"
@@ -364,6 +413,15 @@ case "$cmd" in
         echo "  [OK]   .sfk/config.json の JSON 構文"
         ok=$((ok + 1))
         check_protected_paths_config
+        # config.json の中身が PJ と合っているか（ブランチ・スクリプト・パス・Wiki・型。#4）
+        if [ -f "${KIT_DIR}/scripts/doctor-config.mjs" ]; then
+          if try_node; then
+            cfg_out=$(SFK_PROJECT_ROOT="$PROJECT_ROOT" node "${KIT_DIR}/scripts/doctor-config.mjs" 2>/dev/null || true)
+            print_findings "$cfg_out"
+          else
+            echo "  [INFO] node が見つからないため、.sfk/config.json の中身（ブランチ・スクリプト・パス・Wiki・型）を確かめませんでした"
+          fi
+        fi
       else
         echo "  [NG]   .sfk/config.json の JSON が壊れています"
         warn=$((warn + 1))
@@ -374,11 +432,29 @@ case "$cmd" in
     check_git_hooks_entry
 
     if [ -f "${KIT_DIR}/scripts/upgrade-templates.mjs" ] && command -v node >/dev/null 2>&1; then
-      pending=$(SFK_PROJECT_ROOT="$PROJECT_ROOT" SFK_KIT_DIR="$KIT_DIR" node "${KIT_DIR}/scripts/upgrade-templates.mjs" --check --brief 2>/dev/null || true)
-      if [ -n "$pending" ]; then
-        echo "  [WARN] 未反映のシム/設定テンプレートがあります（${pending}）→ ./.sfk/sfk update を実行してください"
+      stale_shims=""
+      other_pending=""
+      pending_file=$(mktemp "${TMPDIR:-/tmp}/sfk-pending.XXXXXX" 2>/dev/null) || pending_file=""
+      if [ -n "$pending_file" ]; then
+        SFK_PROJECT_ROOT="$PROJECT_ROOT" SFK_KIT_DIR="$KIT_DIR" node "${KIT_DIR}/scripts/upgrade-templates.mjs" --check --changes-file "$pending_file" >/dev/null 2>&1 || true
+        while IFS= read -r item || [ -n "$item" ]; do
+          [ -n "$item" ] || continue
+          case "$item" in
+            .sfk/sync.sh|.sfk/sfk|.sfk/run-hook.sh) stale_shims="${stale_shims:+${stale_shims}, }${item}" ;;
+            *) other_pending="${other_pending:+${other_pending}, }${item}" ;;
+          esac
+        done < "$pending_file"
+        rm -f "$pending_file"
+      fi
+      if [ -n "$other_pending" ]; then
+        echo "  [WARN] 未反映のシム/設定テンプレートがあります（${other_pending}）→ ./.sfk/sfk update を実行してください"
         warn=$((warn + 1))
-      else
+      fi
+      if [ -n "$stale_shims" ]; then
+        echo "  [WARN] シムが古くなっています（${stale_shims}）→ ./.sfk/sfk update を実行し、変わったシムをコミットしてください（1 人がコミットすれば全員に届きます）"
+        warn=$((warn + 1))
+      fi
+      if [ -n "$pending_file" ] && [ -z "$other_pending" ] && [ -z "$stale_shims" ]; then
         echo "  [OK]   シム/設定テンプレートは最新です"
         ok=$((ok + 1))
       fi
@@ -455,26 +531,7 @@ case "$cmd" in
     # node 検出はフック側（sfk_ensure_node）と揃え、nvm 経由の node しか無い環境でも省略されないようにする
     if [ -f "${KIT_DIR}/scripts/doctor-deps.mjs" ] && try_node; then
       deps_out=$(SFK_PROJECT_ROOT="$PROJECT_ROOT" node "${KIT_DIR}/scripts/doctor-deps.mjs" 2>/dev/null || true)
-      while IFS="$(printf '\t')" read -r level msg; do
-        [ -z "$level" ] && continue
-        case "$level" in
-          OK)
-            echo "  [OK]   ${msg}"
-            ok=$((ok + 1))
-            ;;
-          WARN)
-            echo "  [WARN] ${msg}"
-            warn=$((warn + 1))
-            ;;
-          NG)
-            echo "  [NG]   ${msg}"
-            warn=$((warn + 1))
-            ng=$((ng + 1))
-            ;;
-        esac
-      done <<DEPS_EOF
-${deps_out}
-DEPS_EOF
+      print_findings "$deps_out"
     fi
 
     echo "--- 結果: OK ${ok} / WARN $((warn - ng)) / NG ${ng} ---"
@@ -523,7 +580,7 @@ sfk（software-factory-kit）補助 CLI
   update | fetch       最新の sfk を取得・展開し、シムと設定テンプレートを非破壊自動マージ（--kit-only でハーネス本体のみ）
   sync                 TTL 判定付きでハーネス本体を同期・展開
   status               適用中の版・取得元・同期ファイル数・テンプレート更新有無を表示
-  doctor               依存ツール・設定ファイル・フック・依存ディレクトリの健全性を診断
+  doctor               依存ツール・設定ファイル（中身が PJ と合うかも）・フック・依存ディレクトリの健全性を診断
   version              適用中の sfk の版を「<版>（<コミット>）」の形で表示
 
 開発ワークフロー:
@@ -532,6 +589,7 @@ sfk（software-factory-kit）補助 CLI
   spec-changes         保守する仕様書の変更一覧（## 仕様の変更点）を出力
   spec-next <名前>     保守する仕様書で次に使う要件番号を採番
   wiki pull|path|push  このリポジトリの GitHub Wiki（Review-knowledge）を操作
+  wiki item <ID>...    Wiki 写しの観点ページから `### <ID>` の項目だけを抜き出して表示
   check-commit <file>  commit-msg ポリシー判定を手動実行
   check-pr [opts]      PR ポリシー判定を手動実行
 EOF

@@ -24,11 +24,31 @@
 2. **Step 2: Deploy（ワークスペースへのマニフェスト管理コピー）**
    - その PJ / Worktree の `.sfk/.last-deploy` とキャッシュの版を比較し、未展開（新規 clone / 新規 Worktree）・版更新時・展開の欠け（`.sfk/.manifest` に載るファイルが無い、`.sfk/.githooks/` に実行権限が無い）のときに展開します。同版で欠けも無ければ ~50ms で終了します。
    - 配置したファイルはすべて `.sfk/.manifest` に記録します。`sfk` 側から削除されたファイルだけを次回同期時に安全掃除し、PJ 固有ファイルには一切触れません。
-   - Git フックの入口として、共通フック置き場（`<git-common-dir>/hooks`）に sfk の中継（`commit-msg`・`pre-commit`・`post-checkout`）を置きます（中身が同じなら書き直さない）。ローカルの `core.hooksPath` が `.sfk/.githooks`（および旧式の `.githooks`）のときは中継を置いたうえで外します。`.husky` など sfk 以外の `core.hooksPath` と、共通フック置き場にある sfk 以外の同名ファイルには触れません（`sfk doctor` が `[WARN]`）。グローバル・システムにだけ `core.hooksPath` があるときは、ローカルに共通フック置き場の絶対パスを書きます。
+   - Git フックの入口として、共通フック置き場（`<git-common-dir>/hooks`）に sfk の中継（`commit-msg`・`pre-commit`・`post-checkout`・`post-merge`・`post-rewrite`）を置きます（中身が同じなら書き直さない）。ローカルの `core.hooksPath` が `.sfk/.githooks`（および旧式の `.githooks`）のときは中継を置いたうえで外します。`.husky` など sfk 以外の `core.hooksPath` と、共通フック置き場にある sfk 以外の同名ファイルには触れません（`sfk doctor` が `[WARN]`）。グローバル・システムにだけ `core.hooksPath` があるときは、ローカルに共通フック置き場の絶対パスを書きます。
+
+### 同期のきっかけ（Git フック）
+
+同期の主なきっかけは Git フックです。共通フック置き場（`<git-common-dir>/hooks`）の中継（`templates/sfk/hook-relay`）が、`post-checkout`（ブランチ切り替え。第 3 引数 `1`）・`post-merge`・`post-rewrite`（第 1 引数 `rebase`）の後に同期を始めるため、エディタに関係なく `pull`・`switch`・`rebase` で最新が届きます。VS Code の `folderOpen` タスクは clone 直後でフックがまだ無いときの最初の 1 回、エージェントのセッション開始の同期は issue 本文の注入を担い、どちらも残します。
+
+- **裏で走る**: フックからの同期は別プロセスで走り、標準入出力を受け継がず（`/dev/null`）、SIGHUP で止まりません。Git の操作は同期を待たず、フックの終了コードにも影響しません。`git worktree add`（作成の合図）の同期だけは待たせます。
+- **ロック**: `<git-common-dir>/sfk-sync.lock`（`pid=` と `started=` の 2 行）を全 worktree で共有し、同時に 1 本だけ走らせます。ロックがあれば待たずに抜けます（作成時の同期は最大 30 秒待ち、空かなければロック無しで同期）。`pid=` のプロセスが無い、または `started=` から 600 秒以上たったロックは古いとみなして取り直します。形が壊れたロックは更新時刻で判定します。
+- **途中の操作**: rebase・merge・cherry-pick・revert・bisect の途中は、終わるまで（最大 60 秒）待ってから `.sfk/sync.sh --quiet` を呼びます（`kit.autoUpgradeTemplates` が追跡ファイルを書き換えて操作を止めないため）。
+- **中継が置かれる前**: clone 直後・この変更を含むキットが初めて届く前は、フックからの同期は走りません。
+
+### 2.1 シムは入口、処理の本体はキット側（#94）
+
+導入先にコミットする `.sfk/sync.sh` は、同期の本体（`sync/sync.sh`）の写しではなく、小さなシム（ひな形 `templates/sfk/sync.sh`）です。処理の本体（TTL の判定・取得・版の解決・展開・Git の入口の整備）は、キット側（展開済みの `.sfk/kit/sync/sync.sh`）にあります。
+
+- シムは、使える `.sfk/kit/sync/sync.sh`（在る・読める・空でない・`bash -n` が通る）があれば、新旧も中身も比べずにそれへ任せます（引数・環境変数はそのまま、プロジェクトのルートは `SFK_PROJECT_ROOT` で渡す）。キットが無い・壊れているときだけ、`SFK_LOCAL_SOURCE`・親のチェックアウトのキット（リンクされた worktree のとき）・キャッシュの順に使える同期の本体を探し、どれも無ければ今と同じ取得先から取って任せます（取れなければ警告して終了コード 0）。
+- 同期の本体は、展開するか決める前に、取得元の `sync/sync.sh` と自分のファイルをバイト単位で比べ、違い、取得元のものが使えるときは、それで処理をやり直します（1 回の同期の実行でやり直しは 1 回まで）。そのため、キットが新しくなれば、シムを書き換えなくても新しい同期の処理が動きます。
+- `.sfk/sfk` も、使える `.sfk/kit/bin/sfk`（実行権限があり、上と同じ 4 条件を満たす）へ任せます。
+- シムを直すのは、任せる手順（上 2 つ）を変えるときだけです。`sync/sync.sh` だけを直しても、`upgrade-templates.mjs --check` にシムの差分は出ません。
+- シム（`.sfk/sync.sh`・`.sfk/sfk`・`.sfk/run-hook.sh`）が古いときは、`./.sfk/sfk doctor` が `[WARN]` で知らせ、`./.sfk/sfk update` が書き換えたシムのコミットを案内します。1 人がコミットすれば、全員に届きます。
+- **#94 より前のシムの導入先**は、任せる処理を持たないため、一度 `./.sfk/sfk update` を実行して、新しいシムをコミットする必要があります。
 
 ## 3. シム（ディスパッチャ）方式フックと Worktree 自動引き継ぎ
 
-導入先 PJ の `.claude/settings.json`、`.agents/hooks.json`、共通フック置き場の中継（`.git/hooks/{commit-msg,pre-commit,post-checkout}`）と、そこから呼ばれる `.sfk/.githooks/*` は、すべて `.sfk/run-hook.sh <tool> <event>` を呼ぶ薄いシムに統一しています。
+導入先 PJ の `.claude/settings.json`、`.agents/hooks.json`、共通フック置き場の中継（`.git/hooks/{commit-msg,pre-commit,post-checkout,post-merge,post-rewrite}`）と、そこから呼ばれる `.sfk/.githooks/*` のうち `commit-msg`・`pre-commit` は、`.sfk/run-hook.sh <tool> <event>` を呼ぶ薄いシムに統一しています（`post-merge`・`post-rewrite` の実体は何もせず、同期は中継が行います）。
 
 - 判定ロジックは `harness/hooks/lib/` に 1 本化し、`claude/`・`agy/` は JSON 入出力フォーマットの変換アダプタのみを持ちます（二重管理の解消）。
 - `sfk` 側で新しいガードやチェックを追加しても、各 PJ の設定ファイルを変更せずに全 PJ へ反映されます。
@@ -65,4 +85,5 @@ PJ 固有の重い検証（例: TypeScript / Vue SFC AST 解析など）が必�
 ## 6. ナレッジとセルフフィードバックの循環
 
 - **各 PJ のレビュー観点**: 各 PJ リポジトリの GitHub Wiki（`Review-knowledge`）に `.sfk/sfk wiki` 経由で蓄積します。定期的に汎用的な観点を吸い出し、`sfk` の `harness/agents/code-reviewer.md` やルールへ還元します。
+  - 読むときは二段読みにします: 索引（`Review-knowledge.md`、`wiki push` が全項目の見出し文から自動生成）と `Review-knowledge-guide` を読み、今回の変更に関係する ID の項目だけを `.sfk/sfk wiki item <ID>...` で抜き出して読みます（`### <ID>` の行から次の `#`〜`###` の見出しの手前まで）。20KB 未満の観点ページは全文読みでよく、変更履歴（`Review-knowledge-history`）はナレッジを更新・統合・廃止するときだけ読みます。
 - **ハーネス・エージェント・フックのセルフフィードバック**: スキル `harness-issues` が既定で `yuriAlrar/software-factory-kit` の GitHub Issue に登録・追記します（公開リポのため PJ の機密情報は抽象化）。
